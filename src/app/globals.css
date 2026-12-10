@@ -359,3 +359,198 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ---- routes: the transit line (stops on a hairline, leg time in the gap) */
+.rt {
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.rt-stop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 18px;
+  text-align: center;
+}
+.rt-stop.has-next::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  right: -50%;
+  top: 21px;
+  height: 1px;
+  background: var(--hairline-strong);
+}
+.rt-dot {
+  position: relative;
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  margin-top: -1px;
+  border-radius: 50%;
+  background: var(--postcard);
+  border: 1.5px solid var(--ink);
+  box-sizing: border-box;
+  order: -1;
+}
+.rt-dur {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  line-height: 14px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rt-dur.is-long {
+  color: var(--danger);
+}
+.facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.facts dt {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+.facts dd {
+  margin: 0;
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.private-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--recessed);
+  border: 1px solid var(--hairline);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+/* ---- lab */
+.lab-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--postcard);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: background 160ms var(--ease), border-color 160ms var(--ease);
+}
+.lab-chip:hover:not(:disabled) {
+  background: var(--recessed);
+}
+.lab-chip[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--postcard);
+  border-color: var(--ink);
+}
+.lab-chip.is-blocked {
+  border-style: dashed;
+  color: var(--danger);
+  cursor: default;
+}
+.lab-stop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.lab-stop.is-dragging {
+  opacity: 0.6;
+}
+.lab-stop.is-removed {
+  color: var(--ink-muted);
+}
+.lab-stop.is-removed .lab-stop-name {
+  text-decoration: line-through;
+}
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stack-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--track);
+}
+.stack-bar > span {
+  display: block;
+  min-width: 0;
+  transition: width 380ms var(--ease);
+}
+.cost-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 8px;
+}
+.lab-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--postcard);
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+.lab-note.is-stale {
+  opacity: 0.55;
+}
+.lab-note.is-new {
+  animation: stamp-rise 520ms var(--ease) 420ms both;
+}
+@keyframes stamp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes note-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lab-note.is-new {
+    animation: note-fade 200ms linear 200ms both;
+  }
+  .stack-bar > span {
+    transition: none;
+  }
+}

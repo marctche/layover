@@ -24,7 +24,7 @@ export function RankScreen({ view, trips, initials }: { view: TripWorkspaceView;
     <>
       <StampDefs />
       <Toaster position="bottom-center" />
-      <AppNav trips={trips} current={{ id: view.trip.id, name: view.trip.name }} active="rank" notifications={view.notifications} initials={initials} rankLocked={!open} routesLocked />
+      <AppNav trips={trips} current={{ id: view.trip.id, name: view.trip.name }} active="rank" notifications={view.notifications} initials={initials} rankLocked={!open} routesLocked={!(view.readyForRoutes || view.stage === "compare_routes" || view.stage === "approved")} />
       <main className="page pb-24 pt-28">
         <div className="mx-auto max-w-[820px]">
           <Link href={`/trips/${view.trip.id}`} className="text-ink-muted hover:text-ink">← Back to {view.trip.name}</Link>

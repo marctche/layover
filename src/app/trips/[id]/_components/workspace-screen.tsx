@@ -14,7 +14,7 @@ import { CitiesSection } from "./cities-section";
 import { DatesSection } from "./dates-section";
 import { NextStepDeck } from "./next-step-deck";
 import { RequestsPanel } from "./requests-panel";
-import { OpenRankingButton } from "./stage-control";
+import { CompareRoutesButton, OpenRankingButton } from "./stage-control";
 import { WorkspaceMap } from "./workspace-map";
 
 const AIRPORTS = airports as Airport[];
@@ -49,6 +49,8 @@ export function WorkspaceScreen({
   const isCoordinator = view.viewerRole === "coordinator";
   const me = view.members.find((m) => m.userId === view.viewerId);
   const stageIndex = STEPS.findIndex((s) => s.id === view.stage);
+  // Routes open once everyone has ranked, or when the coordinator moves the group on.
+  const routesOpen = view.readyForRoutes || view.stage === "compare_routes" || view.stage === "approved";
   const allCities = view.countries.flatMap((g) => g.cities);
   const acceptedCount = allCities.filter((c) => c.status === "accepted").length;
   const unrated = allCities.filter((c) => c.myZone === null).length;
@@ -84,7 +86,7 @@ export function WorkspaceScreen({
         notifications={view.notifications}
         initials={initials}
         rankLocked={view.stage === "suggest_and_rate"}
-        routesLocked
+        routesLocked={!routesOpen}
       />
       <main className="page pb-24 pt-24">
         <div className="grid gap-8 min-[1140px]:grid-cols-12">
@@ -143,6 +145,11 @@ export function WorkspaceScreen({
               </p>
               {isCoordinator && view.stage === "suggest_and_rate" && acceptedCount >= 2 ? (
                 <div className="mt-3"><OpenRankingButton tripId={trip.id} /></div>
+              ) : null}
+              {routesOpen ? (
+                <div className="mt-3"><Link href={`/trips/${trip.id}/routes`} className="btn btn-primary btn-sm">Compare routes</Link></div>
+              ) : isCoordinator && view.stage === "rank_cities" ? (
+                <div className="mt-3"><CompareRoutesButton tripId={trip.id} /></div>
               ) : null}
             </div>
 
