@@ -33,6 +33,7 @@ function fakeStore(userId: string | null, overrides: Partial<Store> = {}): Store
       status: "planning",
       groupTargetMinor: null,
       baseCurrency: "USD",
+      stage: "suggest_and_rate" as const,
     }),
     listMembers: async () => [],
     listDestinations: async () => [],

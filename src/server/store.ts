@@ -13,7 +13,12 @@ export interface TripRow {
   status: string;
   groupTargetMinor: number | null;
   baseCurrency: string;
+  stage: TripStage;
 }
+
+export type TripStage = "suggest_and_rate" | "rank_cities" | "compare_routes" | "approved";
+export type SuggestionStatus = "suggested" | "accepted";
+export type AnswerZone = "love_it" | "sure" | "pass";
 
 export interface MemberRow {
   userId: string;
@@ -29,12 +34,27 @@ export interface DestinationRow {
   /** From the city search; null for destinations added without a catalog match. */
   lat?: number | null;
   lng?: number | null;
+  /** ISO 3166 alpha-2. Null only for rows written before countries existed. */
+  countryCode?: string | null;
+  /** Suggested until the coordinator accepts it. Only accepted cities enter route planning. */
+  status?: SuggestionStatus;
 }
 
 export interface PreferenceRow {
   destinationId: string;
   userId: string;
-  score: number;
+  /** Legacy -2..2 score; null for rows written as a three-zone answer. */
+  score: number | null;
+  /** The open answer (and, once ranked, the zone the card sits in). */
+  zone?: AnswerZone | null;
+  /** Position inside the zone, 0 first. Null until the member ranks. */
+  rankOrder?: number | null;
+}
+
+export interface CountryRow {
+  countryCode: string;
+  status: SuggestionStatus;
+  suggestedBy: string;
 }
 
 export interface BudgetRow {
@@ -125,7 +145,16 @@ export interface Store {
   /** Hashing and all checks happen in the database. Throws ServiceError. */
   joinWithInvite(token: string): Promise<string>;
 
-  insertDestination(input: { tripId: string; name: string; suggestedBy: string; lat?: number; lng?: number }): Promise<DestinationRow>;
+  insertDestination(input: {
+    tripId: string;
+    name: string;
+    suggestedBy: string;
+    lat?: number;
+    lng?: number;
+    countryCode?: string;
+    /** Omitted: the database decides (coordinator accepted, member suggested). */
+    status?: SuggestionStatus;
+  }): Promise<DestinationRow>;
   /** Coordinator only in the database. Resolves false when no row was removed. Dependent rows cascade. */
   deleteDestination(tripId: string, destinationId: string): Promise<boolean>;
   upsertPreference(input: {
@@ -184,6 +213,9 @@ export interface FixedEventRow {
   label: string;
   startDate: string;
   endDate: string;
+  /** Only accepted events constrain the engine. Optional for rows built before statuses existed. */
+  status?: SuggestionStatus;
+  suggestedBy?: string | null;
 }
 
 export interface AvailabilityRow {
@@ -242,6 +274,8 @@ export interface PlanningStore {
   upsertDestinationConstraint(tripId: string, row: DestinationConstraintRow): Promise<DestinationConstraintRow>;
   listFixedEvents(tripId: string): Promise<FixedEventRow[]>;
   insertFixedEvent(tripId: string, event: Omit<FixedEventRow, "id">): Promise<FixedEventRow>;
+  /** Coordinator only. Resolves false when no row changed. */
+  acceptFixedEvent(tripId: string, eventId: string): Promise<boolean>;
   /** Resolves false when no row was removed (unknown id, other trip, or not allowed). */
   deleteFixedEvent(tripId: string, eventId: string): Promise<boolean>;
 
@@ -264,4 +298,23 @@ export interface PlanningStore {
     ok: boolean;
     createdBy: string;
   }): Promise<ScenarioRow>;
+}
+
+/** Workspace v1: countries, suggestion lifecycle, three-zone answers and the planning stage. */
+export interface WorkspaceStore {
+  listCountries(tripId: string): Promise<CountryRow[]>;
+  /** Members may insert suggested rows; the coordinator may insert either status. */
+  insertCountry(input: { tripId: string; countryCode: string; status: SuggestionStatus; suggestedBy: string }): Promise<CountryRow>;
+  /** Coordinator only. Resolves false when no row changed. */
+  acceptCountry(tripId: string, countryCode: string): Promise<boolean>;
+  /** Coordinator only. Removes the country row only; its cities are removed by the service. */
+  deleteCountry(tripId: string, countryCode: string): Promise<boolean>;
+  /** Coordinator only. Resolves false when no row changed. */
+  acceptDestination(tripId: string, destinationId: string): Promise<boolean>;
+  /** The caller's own open answer. Clears any rank position inside the previous zone. */
+  upsertCityAnswer(input: { tripId: string; destinationId: string; userId: string; zone: AnswerZone }): Promise<PreferenceRow>;
+  /** Replaces the caller's ordered board atomically (one transaction in the database). */
+  saveMyCityRanking(tripId: string, zones: { loveIt: string[]; sure: string[]; pass: string[] }): Promise<void>;
+  /** Coordinator only. */
+  setTripStage(tripId: string, stage: TripStage): Promise<void>;
 }

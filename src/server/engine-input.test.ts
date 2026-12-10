@@ -45,6 +45,7 @@ function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
       status: "planning",
       groupTargetMinor: null,
       baseCurrency: "USD",
+      stage: "suggest_and_rate",
     },
     constraints: null,
     members: [
@@ -132,10 +133,42 @@ describe("buildEngineInput mapping", () => {
     expect([input.startCity, input.endCity]).toEqual([seoul, tokyo]);
   });
 
+  it("plans only accepted cities and accepted events, and turns zone answers into boards", () => {
+    const eventId = randomUUID();
+    const { input } = ok(
+      snapshot({
+        destinations: [
+          { id: seoul, name: "Seoul", suggestedBy: alice, status: "accepted" },
+          { id: tokyo, name: "Tokyo", suggestedBy: alice, status: "accepted" },
+          { id: hk, name: "Hong Kong", suggestedBy: bob, status: "suggested" },
+        ],
+        fixedEvents: [
+          { id: eventId, destinationId: tokyo, label: "Concert", startDate: "2027-03-05", endDate: "2027-03-06", status: "suggested", suggestedBy: bob },
+        ],
+        preferences: [
+          { destinationId: seoul, userId: bob, score: null, zone: "love_it", rankOrder: 1 },
+          { destinationId: tokyo, userId: bob, score: null, zone: "love_it", rankOrder: 0 },
+          { destinationId: hk, userId: bob, score: null, zone: "pass", rankOrder: null },
+        ],
+      }),
+    );
+    expect(input.cities.map((c) => c.id).sort()).toEqual([seoul, tokyo].sort());
+    expect(input.fixedEvents).toEqual([]);
+    expect(input.preferences).toEqual([]);
+    expect(input.preferenceBoards).toEqual([{ travelerId: bob, loveIt: [tokyo, seoul], sure: [], pass: [] }]);
+  });
+
   it("maps fixed events and preferences", () => {
     const eventId = randomUUID();
     const { input } = ok(
-      snapshot({ fixedEvents: [{ id: eventId, destinationId: hk, label: "Sevens", startDate: "2027-03-05", endDate: "2027-03-07" }] }),
+      snapshot({
+        destinations: [
+          { id: seoul, name: "Seoul", suggestedBy: alice },
+          { id: tokyo, name: "Tokyo", suggestedBy: alice },
+          { id: hk, name: "Hong Kong", suggestedBy: alice },
+        ],
+        fixedEvents: [{ id: eventId, destinationId: hk, label: "Sevens", startDate: "2027-03-05", endDate: "2027-03-07" }],
+      }),
     );
     expect(input.fixedEvents).toEqual([{ id: eventId, cityId: hk, startDate: "2027-03-05", endDate: "2027-03-07", label: "Sevens" }]);
     expect(input.preferences).toEqual([

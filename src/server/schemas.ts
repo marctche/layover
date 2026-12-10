@@ -230,3 +230,74 @@ export const updateDestinationConstraintInput = z
     lockPosition: z.number().int().min(1).max(100).nullable().optional(),
   })
   .strict();
+
+// Workspace v1: countries, suggestions, answers, rankings, stages.
+
+const countryCode = z.string().regex(/^[A-Z]{2}$/, "Use a two-letter country code");
+const catalogCityId = z.string().regex(/^\d{1,12}$/, "Choose a city from the list");
+
+export const createTripSetupInput = z
+  .object({
+    name: z.string().trim().max(120).optional(),
+    baseCurrency: currency,
+    startDate: isoDate,
+    endDate: isoDate,
+    departureAirport: airport,
+    countries: z
+      .array(
+        z
+          .object({
+            code: countryCode,
+            cities: z
+              .array(
+                z
+                  .object({
+                    catalogId: catalogCityId,
+                    mustVisit: z.boolean().default(false),
+                    events: z
+                      .array(
+                        z
+                          .object({ label: z.string().trim().min(1).max(120), date: isoDate })
+                          .strict(),
+                      )
+                      .max(10)
+                      .default([]),
+                  })
+                  .strict(),
+              )
+              .max(8),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(12),
+  })
+  .strict()
+  .refine((v) => v.endDate > v.startDate, { message: "The trip must end after it starts", path: ["endDate"] });
+
+export const suggestCountryInput = z.object({ tripId: z.uuid(), countryCode }).strict();
+export const suggestCityInput = z.object({ tripId: z.uuid(), catalogId: catalogCityId }).strict();
+export const reviewSuggestionInput = z
+  .object({ tripId: z.uuid(), kind: z.enum(["country", "city", "fixed_event"]), id: z.string().min(1).max(64) })
+  .strict();
+export const setCityAnswerInput = z
+  .object({ tripId: z.uuid(), destinationId: z.uuid(), zone: z.enum(["love_it", "sure", "pass"]) })
+  .strict();
+export const proposeFixedEventInput = z
+  .object({
+    tripId: z.uuid(),
+    destinationId: z.uuid(),
+    label: z.string().trim().min(1).max(120),
+    date: isoDate,
+  })
+  .strict();
+export const advanceTripStageInput = z.object({ tripId: z.uuid() }).strict();
+export const saveMyRankingInput = z
+  .object({
+    tripId: z.uuid(),
+    loveIt: z.array(z.uuid()).max(8),
+    sure: z.array(z.uuid()).max(8),
+    pass: z.array(z.uuid()).max(8),
+  })
+  .strict();
+export const cityDetailInput = z.object({ tripId: z.uuid(), destinationId: z.uuid() }).strict();

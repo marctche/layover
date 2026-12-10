@@ -88,7 +88,7 @@ async function Trip({ params }: { params: PageProps<"/trips/[id]">["params"] }) 
                     <ul className={muted}>
                       {others.map((p) => (
                         <li key={p.userId}>
-                          {nameOf(p.userId)}: {SCORE_LABELS[p.score] ?? p.score}
+                          {nameOf(p.userId)}: {p.score === null ? (p.zone ?? "answered") : (SCORE_LABELS[p.score] ?? p.score)}
                         </li>
                       ))}
                     </ul>
