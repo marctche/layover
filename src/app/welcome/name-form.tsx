@@ -18,17 +18,17 @@ export function NameForm({ next }: { next: string }) {
         autoComplete="nickname"
         required
         maxLength={80}
-        className="w-full rounded-md border border-zinc-300 bg-transparent px-3 py-2 text-base dark:border-zinc-700"
+        className="field"
       />
       {state.error ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-sm text-[var(--danger)]">
           {state.error}
         </p>
       ) : null}
       <button
         type="submit"
         disabled={pending}
-        className="w-full rounded-md bg-zinc-900 px-4 py-2.5 font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
+        className="btn btn-primary w-full"
       >
         {pending ? "Saving..." : "Continue"}
       </button>

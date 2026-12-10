@@ -1,26 +1,361 @@
 @import "tailwindcss";
 
+/* Layover design system (DESIGN.md): warm paper ground, white postcards, one olive signal that
+   marks only what is waiting on the signed-in viewer. OKLCH tokens. */
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: oklch(0.981 0.004 85);
+  --postcard: oklch(1 0 0);
+  --vellum: oklch(0.972 0.004 85);
+  --calendar: oklch(0.99 0.003 85);
+  --recessed: oklch(0.968 0.004 85);
+  --track: oklch(0.948 0.005 85);
+  --ink: oklch(0.18 0.003 85);
+  --ink-2: oklch(0.36 0.003 85);
+  --ink-muted: oklch(0.485 0.004 85);
+  --hairline: oklch(0.898 0.005 85);
+  --hairline-strong: oklch(0.825 0.006 85);
+  --olive: oklch(0.47 0.125 125);
+  --olive-soft: oklch(0.964 0.032 122);
+  --olive-line: oklch(0.835 0.075 122);
+  --love: oklch(0.18 0.003 85);
+  --sure: oklch(0.54 0.024 125);
+  --pass: oklch(0.945 0.004 85);
+  --pass-line: oklch(0.57 0.007 85);
+  --danger: oklch(0.5 0.17 27);
+
+  --lift: 0 0 0 1px oklch(0.2 0.01 85 / 0.08), 0 2px 6px -2px oklch(0.2 0.01 85 / 0.07), 0 10px 24px -12px oklch(0.2 0.01 85 / 0.12);
+  --chrome: 0 1px 2px oklch(0.2 0.01 85 / 0.05), 0 10px 28px -10px oklch(0.2 0.01 85 / 0.16);
+  --popover: 0 1px 2px oklch(0.2 0.01 85 / 0.06), 0 16px 40px -12px oklch(0.2 0.01 85 / 0.22);
+
+  --page-x: clamp(16px, 3vw, 48px);
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-paper: var(--paper);
+  --color-postcard: var(--postcard);
+  --color-vellum: var(--vellum);
+  --color-recessed: var(--recessed);
+  --color-track: var(--track);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-muted: var(--ink-muted);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-olive: var(--olive);
+  --color-olive-soft: var(--olive-soft);
+  --color-olive-line: var(--olive-line);
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-martian-mono), ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background: var(--paper);
+  color: var(--ink);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-martian-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-stretch: 87.5%;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- type */
+.display {
+  font-weight: 200;
+  font-stretch: 125%;
+  font-size: clamp(2.75rem, 7vw, 4.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.025em;
+}
+.headline {
+  font-weight: 300;
+  font-stretch: 115%;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: -0.012em;
+}
+.title {
+  font-weight: 300;
+  font-stretch: 108%;
+  font-size: 1.375rem;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+.label {
+  font-size: 0.75rem;
+  line-height: 1.2;
+  color: var(--ink-muted);
+}
+
+/* ---- buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-weight: 500;
+  font-size: 0.875rem;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 160ms var(--ease), border-color 160ms var(--ease), transform 160ms var(--ease);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.btn-primary {
+  background: var(--ink);
+  color: var(--postcard);
+}
+.btn-primary:hover:not(:disabled) {
+  background: oklch(0.3 0.003 85);
+}
+.btn-outline {
+  background: var(--postcard);
+  color: var(--ink);
+  border-color: var(--hairline);
+}
+.btn-outline:hover:not(:disabled) {
+  background: var(--recessed);
+  border-color: var(--hairline-strong);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--ink);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--recessed);
+}
+.btn-waiting {
+  height: 32px;
+  padding: 0 13px;
+  background: var(--olive-soft);
+  border-color: var(--olive-line);
+  color: var(--olive);
+  font-weight: 600;
+}
+.btn-sm {
+  height: 32px;
+  padding: 0 12px;
+}
+.btn-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+/* ---- surfaces */
+.postcard {
+  background: var(--postcard);
+  border-radius: 12px;
+  box-shadow: var(--lift);
+}
+.chrome {
+  background: oklch(1 0 0 / 0.88);
+  backdrop-filter: blur(14px) saturate(1.6);
+  box-shadow: var(--chrome);
+}
+.popover {
+  background: var(--postcard);
+  border-radius: 12px;
+  box-shadow: var(--popover);
+}
+.hairlines > * + * {
+  border-top: 1px solid var(--hairline);
+}
+
+/* ---- controls */
+.field {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--postcard);
+  font-size: 0.875rem;
+}
+.field::placeholder {
+  color: var(--ink-muted);
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--track);
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.badge-olive {
+  background: var(--olive-soft);
+  color: var(--olive);
+  border: 1px solid var(--olive-line);
+}
+.badge-outline {
+  background: var(--postcard);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+}
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  box-shadow: 0 0 0 2px var(--paper);
+}
+.page {
+  width: 100%;
+  max-width: 1520px;
+  margin-inline: auto;
+  padding-inline: var(--page-x);
+}
+
+/* ---- answer bar: Love it (ink), Sure (olive-stone), Pass (pale with border) */
+.answer-bar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  height: 8px;
+  width: 112px;
+}
+.answer-seg {
+  border-radius: 2px;
+}
+.answer-seg.love_it {
+  background: var(--love);
+}
+.answer-seg.sure {
+  background: var(--sure);
+}
+.answer-seg.pass {
+  background: var(--pass);
+  box-shadow: inset 0 0 0 1.25px var(--pass-line);
+}
+.answer-seg.empty {
+  border: 1px dashed var(--hairline-strong);
+}
+
+/* ---- map */
+.map-panel {
+  background: var(--vellum);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.map-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+.map-hit:hover,
+.map-hit:focus-visible {
+  fill: oklch(0.47 0.125 125 / 0.07);
+}
+
+/* ---- stacked postcards deck: reserved envelope so the fan never overlaps neighbours */
+.pstack {
+  display: grid;
+  padding-top: 38px;
+  padding-right: 20px;
+}
+.pstack > .pcard {
+  grid-area: 1 / 1;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pstack > .pcard {
+    transition: none;
+  }
+}
+
+@keyframes flash {
+  0% {
+    background: var(--olive-soft);
+  }
+  100% {
+    background: transparent;
+  }
+}
+.flash {
+  animation: flash 1400ms var(--ease);
+}
+
+/* ---- dates strip */
+.day-cell {
+  display: grid;
+  place-items: center;
+  min-width: 34px;
+  height: 44px;
+  border-radius: 6px;
+  background: var(--calendar);
+  border: 1px solid var(--hairline);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.day-cell[aria-selected="true"] {
+  background: var(--ink);
+  color: var(--postcard);
+  border-color: var(--ink);
+}
+.day-cell.has-event {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* ---- drag and drop */
+.zone {
+  border: 1px dashed var(--hairline-strong);
+  border-radius: 12px;
+  padding: 10px;
+  min-height: 64px;
+}
+.zone.is-over {
+  background: var(--olive-soft);
+  border-color: var(--olive-line);
+}
+.rank-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--postcard);
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: var(--lift);
+}
+.rank-card.is-dragging {
+  box-shadow: var(--popover);
+  opacity: 0.92;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -6,7 +6,7 @@ export function SignInOptions({ next, error }: { next: string; error?: string })
   return (
     <div className="space-y-5">
       {error ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="text-sm text-[var(--danger)]">
           {error}
         </p>
       ) : null}
@@ -14,7 +14,7 @@ export function SignInOptions({ next, error }: { next: string; error?: string })
         <input type="hidden" name="next" value={next} />
         <button
           type="submit"
-          className="w-full rounded-md bg-zinc-900 px-4 py-3 font-medium text-white dark:bg-white dark:text-zinc-900"
+          className="btn btn-primary w-full"
         >
           Continue with Google
         </button>

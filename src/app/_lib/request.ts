@@ -1,6 +1,6 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createRequestServices, gateRedirect, getSessionState, type Store } from "@/server";
+import { createRequestServices, gateRedirect, getSessionState, type Services } from "@/server";
 
 /** The public origin of this request, used to build auth redirect URLs. */
 export async function requestOrigin(): Promise<string> {
@@ -16,7 +16,7 @@ export async function requestOrigin(): Promise<string> {
  * Verifies the user with the auth server and redirects to sign-in or onboarding when needed.
  * Every protected page calls this; the proxy is only an optimistic first check.
  */
-export async function requireReadyUser(currentPath: string): Promise<{ store: Store; userId: string; displayName: string }> {
+export async function requireReadyUser(currentPath: string): Promise<{ store: Services; userId: string; displayName: string }> {
   const { store } = await createRequestServices();
   const session = await getSessionState(store);
   const target = gateRedirect(session, currentPath);

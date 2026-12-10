@@ -7,9 +7,9 @@ import { initialEmailState, type EmailSignInState, type VerifyState } from "@/ap
 const RESEND_SECONDS = 60;
 
 const inputClass =
-  "w-full rounded-md border border-zinc-300 bg-transparent px-3 py-2 text-base dark:border-zinc-700";
+  "field";
 const primaryButton =
-  "w-full rounded-md bg-zinc-900 px-4 py-2.5 font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900";
+  "btn btn-primary w-full";
 
 export function EmailSignIn({ next }: { next: string }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +46,7 @@ export function EmailSignIn({ next }: { next: string }) {
         </label>
         <input id="email" name="email" type="email" autoComplete="email" required className={inputClass} />
         {state.error ? (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="text-sm text-[var(--danger)]">
             {state.error}
           </p>
         ) : null}
@@ -59,7 +59,7 @@ export function EmailSignIn({ next }: { next: string }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+      <p className="text-sm text-ink-muted">
         If that address can receive email, a sign-in code is on its way. You can also open the link in the same email.
       </p>
       <form action={verifyAction} className="space-y-3">
@@ -79,7 +79,7 @@ export function EmailSignIn({ next }: { next: string }) {
           className={`${inputClass} tracking-widest`}
         />
         {verifyState.error ? (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="text-sm text-[var(--danger)]">
             {verifyState.error}
           </p>
         ) : null}

@@ -14,6 +14,33 @@ export {
 export { addCandidateCity, removeCandidateCity, getPlanView, updateDestinationConstraint, updateTripConstraints, type PlanView } from "./plan";
 export { listScenarios, loadEngineSnapshot, runScenario } from "./scenarios";
 export { buildEngineInput, hashEngineInput, ENGINE_VERSION } from "./engine-input";
+export {
+  acceptSuggestion,
+  advanceTripStage,
+  createTripSetup,
+  dismissSuggestion,
+  proposeFixedEvent,
+  saveMyRankingBoard,
+  setCityAnswer,
+  suggestCity,
+  suggestCountry,
+} from "./workspace";
+export {
+  getAppHomeView,
+  getCityDetailView,
+  getTripWorkspaceView,
+  initialsOf,
+  STAGE_LABELS,
+  type AppHomeCard,
+  type CityCard,
+  type CityDetailView,
+  type CountryGroup,
+  type DayItem,
+  type MemberCard,
+  type NextStep,
+  type NotificationItem,
+  type TripWorkspaceView,
+} from "./workspace-views";
 export { suggestDestination, setPreference, setOwnBudgetAmount, getMemberBands } from "./planning";
 export {
   completeSignIn,
@@ -40,4 +67,5 @@ export {
 } from "./pending-invite";
 export { isPublicPath, joinTokenFromPath, signInRedirect } from "./proxy-rules";
 export { createRequestServices } from "./supabase-store";
-export type { Store, AuthGateway, InvitePreview, TripSummary } from "./store";
+export type { Services } from "./workspace";
+export type { Store, AuthGateway, InvitePreview, TripSummary, TripStage, AnswerZone } from "./store";

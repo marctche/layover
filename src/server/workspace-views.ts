@@ -51,6 +51,7 @@ export interface AppHomeCard {
   role: Role;
   stage: TripStage;
   stageLabel: string;
+  departureAirport: string | null;
   countries: { code: string; name: string }[];
   members: { userId: string; initials: string }[];
   /** Accepted cities with catalog coordinates, for the map. No route lines are implied. */
@@ -62,11 +63,12 @@ export async function getAppHomeView(store: Services): Promise<{ cards: AppHomeC
   const trips = await store.listMyTrips(userId);
   const cards = await Promise.all(
     trips.map(async (t): Promise<AppHomeCard | null> => {
-      const [trip, countries, members, destinations] = await Promise.all([
+      const [trip, countries, members, destinations, constraints] = await Promise.all([
         store.getTrip(t.id),
         store.listCountries(t.id),
         store.listMembers(t.id),
         store.listDestinations(t.id),
+        store.getTripConstraints(t.id),
       ]);
       if (!trip) return null;
       return {
@@ -78,6 +80,7 @@ export async function getAppHomeView(store: Services): Promise<{ cards: AppHomeC
         role: t.role,
         stage: trip.stage,
         stageLabel: STAGE_LABELS[trip.stage],
+        departureAirport: constraints?.departureAirport ?? null,
         countries: countries.filter(isAccepted).map((c) => ({ code: c.countryCode, name: countryName(c.countryCode) })),
         members: members.map((m) => ({ userId: m.userId, initials: initialsOf(displayName(m)) })),
         cities: destinations.flatMap((d) =>
@@ -178,6 +181,8 @@ export interface TripWorkspaceView {
   pendingRequests: { kind: "country" | "city" | "fixed_event"; id: string; label: string; byName: string }[];
   fixedEvents: { id: string; label: string; date: string; cityName: string; status: "suggested" | "accepted" }[];
   dayItems: DayItem[];
+  /** Country stretches of the latest saved route, for the continuous lines under the dates. Empty until a route exists. */
+  routeLines: { countryCode: string; countryName: string; startDate: string; endDate: string }[];
 }
 
 function nameOf(members: MemberRow[], id: string): string {
@@ -246,6 +251,21 @@ function transitItems(result: unknown, nameById: Map<string, string>): DayItem[]
     });
   }
   return items;
+}
+
+/** Consecutive stops in one country merge into a single stretch. Stops with no country are skipped. */
+function routeStretches(result: unknown, countryOf: Map<string, string | null>): TripWorkspaceView["routeLines"] {
+  const r = result as RouteOptionsResult | null;
+  if (!r || typeof r !== "object" || !("ok" in r) || !r.ok || r.alternatives.length === 0) return [];
+  const lines: TripWorkspaceView["routeLines"] = [];
+  for (const stop of r.alternatives[0]!.route.stops) {
+    const code = countryOf.get(stop.cityId);
+    if (!code) continue;
+    const last = lines[lines.length - 1];
+    if (last && last.countryCode === code) last.endDate = stop.checkOut;
+    else lines.push({ countryCode: code, countryName: countryName(code), startDate: stop.checkIn, endDate: stop.checkOut });
+  }
+  return lines;
 }
 
 export async function getTripWorkspaceView(store: Services, raw: unknown): Promise<TripWorkspaceView> {
@@ -410,6 +430,7 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
       status: isAccepted(e) ? "accepted" : "suggested",
     })),
     dayItems,
+    routeLines: latestOk ? routeStretches(latestOk.result, new Map(cities.map((c) => [c.id, c.countryCode]))) : [],
   };
 }
 
