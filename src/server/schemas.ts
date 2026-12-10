@@ -195,6 +195,22 @@ export const setMyAvailabilityInput = z
 
 export const tripScopedInput = z.object({ tripId: z.uuid() }).strict();
 
+// Compare routes and the private Lab. The route id is the engine's opaque id (a JSON array of
+// city ids). The server finds the baseline itself, so nothing here is trusted as a price or a date.
+const cityRef = z.string().min(1).max(64);
+const labNights = z.number().int().min(1).max(60);
+const labStops = z.array(z.object({ cityId: cityRef, nights: labNights }).strict()).min(1).max(8);
+const labEdit = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("remove"), cityId: cityRef }).strict(),
+  z.object({ type: z.literal("nights"), cityId: cityRef, nights: labNights }).strict(),
+  z.object({ type: z.literal("add"), cityId: cityRef, nights: labNights.optional(), index: z.number().int().min(0).max(8).optional() }).strict(),
+  z.object({ type: z.literal("move"), cityId: cityRef, toIndex: z.number().int().min(0).max(8) }).strict(),
+  z.object({ type: z.literal("swap"), cityId: cityRef, withCityId: cityRef }).strict(),
+]);
+export const labAskInput = z
+  .object({ tripId: z.uuid(), routeId: z.string().min(1).max(600), stops: labStops, edits: z.array(labEdit).min(1).max(8) })
+  .strict();
+
 export function parseInput<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
   const result = schema.safeParse(raw);
   if (!result.success) {

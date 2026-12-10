@@ -41,6 +41,19 @@ export {
   type NotificationItem,
   type TripWorkspaceView,
 } from "./workspace-views";
+export {
+  applyLabAsk,
+  getLabView,
+  getRoutesView,
+  type LabCity,
+  type LabOutcome,
+  type LabPageView,
+  type LabSuggestion,
+  type PageChrome,
+  type RouteView,
+  type RoutesAvailability,
+  type RoutesPageView,
+} from "./routes-view";
 export { suggestDestination, setPreference, setOwnBudgetAmount, getMemberBands } from "./planning";
 export {
   completeSignIn,
