@@ -7,10 +7,16 @@ function plan(id: string, dollars: number, minutes: number, satisfaction: number
   const cityIds = id.split(">");
   return {
     id,
+    startDate: "2027-06-01",
+    endDate: "2027-06-05",
+    totalNights: cityIds.length * 2,
     stops: cityIds.map((cityId, i) => ({ cityId, nights: 2, firstNight: i * 2, checkIn: "", checkOut: "" })),
     intercityLegs: [],
     travelerCosts: [],
     metrics: {
+      startDate: "2027-06-01",
+      endDate: "2027-06-05",
+      totalNights: cityIds.length * 2,
       totalCostPerTraveler: [],
       groupTotal: money(dollars * 100, "CAD"),
       totalTravelMinutes: minutes,

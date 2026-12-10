@@ -156,6 +156,29 @@ export function validateInput(input: TripInput): EngineError[] {
     if (!travelerIds.has(p.travelerId)) add({ code: "unknown_traveler", message: `Preference references unknown traveler "${p.travelerId}"`, path: `preferences[${i}].travelerId` });
   });
 
+  const boardTravelers = new Set<string>();
+  (input.preferenceBoards ?? []).forEach((b, i) => {
+    if (!travelerIds.has(b.travelerId)) {
+      add({ code: "unknown_traveler", message: `Preference board references unknown traveler "${b.travelerId}"`, path: `preferenceBoards[${i}].travelerId` });
+    }
+    if (boardTravelers.has(b.travelerId)) {
+      add({ code: "duplicate_id", message: `Duplicate preference board for traveler "${b.travelerId}"`, path: `preferenceBoards[${i}]` });
+    }
+    boardTravelers.add(b.travelerId);
+    const seenInBoard = new Set<string>();
+    for (const zone of ["loveIt", "sure", "pass"] as const) {
+      b[zone].forEach((cityId, j) => {
+        if (!cityIds.has(cityId)) {
+          add({ code: "unknown_city", message: `Preference board references unknown city "${cityId}"`, path: `preferenceBoards[${i}].${zone}[${j}]` });
+        }
+        if (seenInBoard.has(cityId)) {
+          add({ code: "duplicate_id", message: `City "${cityId}" appears more than once on preference board for "${b.travelerId}"`, path: `preferenceBoards[${i}].${zone}[${j}]` });
+        }
+        seenInBoard.add(cityId);
+      });
+    }
+  });
+
   (input.mustInclude ?? []).forEach((id, i) => {
     if (!cityIds.has(id)) add({ code: "unknown_city", message: `mustInclude references unknown city "${id}"`, path: `mustInclude[${i}]` });
   });

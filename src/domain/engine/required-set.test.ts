@@ -19,7 +19,7 @@ describe("required set", () => {
   it("never drops a required city, even when a shorter route is cheaper", () => {
     const optional = generateRouteOptions({ ...required(), accepted: [] });
     if (!optional.ok) throw new Error("expected ok");
-    const cheapestOptional = optional.alternatives.find((a) => a.route.stops.length === 2);
+    const cheapestOptional = optional.alternatives.find((a) => a.route.stops.length < 3);
     expect(cheapestOptional).toBeDefined(); // the shorter route exists and is cheaper
 
     const r = generateRouteOptions(required());

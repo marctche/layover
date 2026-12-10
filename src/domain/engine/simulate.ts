@@ -38,6 +38,12 @@ export function withoutCity(input: TripInput, cityId: string): TripInput {
     longHaulFares: (input.longHaulFares ?? []).filter((f) => keepEnd(f.outboundTo) && keepEnd(f.returnFrom)),
     cityCosts: input.cityCosts.filter((c) => keepEnd(c.cityId)),
     preferences: input.preferences.filter((p) => keepEnd(p.cityId)),
+    preferenceBoards: input.preferenceBoards?.map((b) => ({
+      ...b,
+      loveIt: b.loveIt.filter(keepEnd),
+      sure: b.sure.filter(keepEnd),
+      pass: b.pass.filter(keepEnd),
+    })),
     mustInclude: (input.mustInclude ?? []).filter(keepEnd),
     accepted: (input.accepted ?? []).filter(keepEnd),
   };
@@ -87,8 +93,8 @@ export function simulateChange(input: TripInput, change: CityChange): SimulateRe
   const baselineInput = change.type === "add" ? withoutInput : withInput;
   const proposedInput = change.type === "add" ? withInput : withoutInput;
 
-  const baseline = searchRoutes(baselineInput).routes;
-  const proposed = searchRoutes(proposedInput).routes;
+  const baseline = searchRoutes(baselineInput, change.type === "add" ? { removedMinNights: city.minNights } : undefined).routes;
+  const proposed = searchRoutes(proposedInput, change.type === "remove" ? { removedMinNights: city.minNights } : undefined).routes;
 
   const outcomes = OBJECTIVES.map((objective): ObjectiveOutcome => {
     const b = bestFor(objective, baseline);

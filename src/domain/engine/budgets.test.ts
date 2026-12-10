@@ -14,25 +14,30 @@ function withCeiling(input: TripInput, travelerId: string, cents: number): TripI
   };
 }
 
-describe("budgets are hard", () => {
-  it("accepts a total exactly at the ceiling and rejects one cent under it", () => {
+describe("budgets are soft", () => {
+  it("flags a total one cent over the ceiling without rejecting the route", () => {
     const at = generateRouteOptions(withCeiling(miniTrip(), "T2", 193_000));
     expect(at.ok).toBe(true);
-    if (at.ok) expect(at.alternatives[0]?.route.travelerCosts[1]?.headroom?.amountMinor).toBe(0);
+    if (at.ok) {
+      expect(at.alternatives[0]?.route.travelerCosts[1]?.headroom?.amountMinor).toBe(0);
+      expect(at.alternatives[0]?.route.travelerCosts[1]?.isOverBudget).toBe(false);
+    }
 
     const under = generateRouteOptions(withCeiling(miniTrip(), "T2", 192_999));
-    expect(under.ok).toBe(false);
-    if (under.ok) return;
-    expect(under.errors[0]?.code).toBe("no_feasible_route");
-    expect(under.errors[0]?.rejections?.over_budget).toBe(1);
+    expect(under.ok).toBe(true);
+    if (!under.ok) return;
+    expect(under.rejections.over_budget).toBe(0);
+    expect(under.alternatives[0]?.route.travelerCosts[1]?.headroom?.amountMinor).toBe(-1);
+    expect(under.alternatives[0]?.route.travelerCosts[1]?.isOverBudget).toBe(true);
   });
 
-  it("removes routes when one traveler's ceiling drops", () => {
+  it("keeps routes when one traveler's ceiling drops and reports overBudgetCount for 3+ travelers", () => {
     const loose = generateRouteOptions(asiaDemo);
-    const tight = generateRouteOptions(withCeiling(asiaDemo, "bea", 440_000));
+    const tight = generateRouteOptions(withCeiling(asiaDemo, "bea", 100_000));
     if (!loose.ok || !tight.ok) throw new Error("expected both feasible");
-    expect(tight.feasibleCount).toBeLessThan(loose.feasibleCount);
-    expect(tight.rejections.over_budget).toBeGreaterThan(loose.rejections.over_budget);
+    expect(tight.feasibleCount).toBe(loose.feasibleCount);
+    expect(tight.rejections.over_budget).toBe(0);
+    expect(tight.alternatives[0]?.route.metrics.overBudgetCount).toBeGreaterThanOrEqual(1);
   });
 
   it("exposes only a count in the rejection summary", () => {

@@ -1,5 +1,6 @@
 import { money } from "../money/money";
-import type { Leg, LongHaulFare, PriceSource, Preference, Quote, Traveler } from "../trip/types";
+import type { Leg, LongHaulFare, PriceSource, Preference, PreferenceBoard, Quote, Traveler } from "../trip/types";
+import { resolvePreferenceScores, type CityBoardScore } from "./preferences";
 import type { Stop, TravelerCost } from "./types";
 import { must } from "./util";
 
@@ -124,28 +125,35 @@ export function computeTravelerCosts(c: CostInputs): TravelerCost[] {
       internationalTicket: opt.ticket,
       priceSources: sortSources([...opt.sources, ...shared]),
     };
-    if (t.budgetCeiling) cost.headroom = money(t.budgetCeiling.amountMinor - totalMinor, cur);
+    if (t.budgetCeiling) {
+      cost.headroom = money(t.budgetCeiling.amountMinor - totalMinor, cur);
+      cost.isOverBudget = totalMinor > t.budgetCeiling.amountMinor;
+    }
     return cost;
   });
 }
 
 /**
- * Sum over travelers and included cities of score * nights, minus
- * VETO_PENALTY per -2 score on an included city. Unscored pairs count as 0.
+ * Sum over travelers and included cities of weight * nights, minus
+ * VETO_PENALTY per skipped (-2 or Pass zone) city included in the route.
+ * Unscored pairs count as 0.
  */
 export function computeSatisfaction(
   preferences: readonly Preference[],
   travelerIds: readonly string[],
   stops: readonly Stop[],
+  preferenceBoards?: readonly PreferenceBoard[],
+  pinnedCityIds: Iterable<string> = [],
+  precomputedScores?: ReadonlyMap<string, CityBoardScore>,
 ): number {
-  const score = new Map<string, number>();
-  for (const p of preferences) score.set(`${p.travelerId}\u0000${p.cityId}`, p.score);
+  const scores = precomputedScores ?? resolvePreferenceScores(preferences, preferenceBoards, pinnedCityIds);
   let total = 0;
   for (const t of travelerIds) {
     for (const s of stops) {
-      const v = score.get(`${t}\u0000${s.cityId}`) ?? 0;
-      total += v * s.nights;
-      if (v === -2) total -= VETO_PENALTY;
+      const entry = scores.get(`${t}\u0000${s.cityId}`);
+      if (!entry) continue;
+      total += entry.weight * s.nights;
+      if (entry.skip) total -= VETO_PENALTY;
     }
   }
   return total;
