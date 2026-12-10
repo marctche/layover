@@ -1,22 +1,11 @@
 import { dateOfNight, nightIndexOf, nightsBetween } from "../dates/dates";
-import { sumMoney } from "../money/money";
-import type { Leg, Quote, TripInput } from "../trip/types";
-import { estimateLeg } from "./estimate";
+import type { TripInput } from "../trip/types";
 import { allocateWindow, type AllocationEvent } from "./allocate";
-import { resolvePreferenceScores } from "./preferences";
-import {
-  betterInternational,
-  computeSatisfaction,
-  computeTravelerCosts,
-  fareCandidate,
-  pairCandidate,
-  SOURCE_RANK,
-  sortSources,
-  type InternationalCandidate,
-  type InternationalOption,
-} from "./costs";
-import type { RejectionReason, RejectionSummary, RoutePlan, Stop } from "./types";
+import { createPlanContext } from "./plan-context";
+import type { RejectionReason, RejectionSummary, RoutePlan } from "./types";
 import { must } from "./util";
+
+export { cheaperLeg } from "./plan-context";
 
 export function emptyRejections(): RejectionSummary {
   return {
@@ -28,27 +17,6 @@ export function emptyRejections(): RejectionSummary {
     over_budget: 0,
     order_locked: 0,
   };
-}
-
-const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
-// Parsed, not string-compared, so "...00Z", "...00.000Z" and offsets order correctly. Missing or unparseable sorts oldest.
-const fetchedMs = (l: Leg) => {
-  const t = l.pricePerPerson.fetchedAt === undefined ? Number.NaN : Date.parse(l.pricePerPerson.fetchedAt);
-  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
-};
-
-/**
- * Cheapest wins; ties go to shorter, then by mode, then the more trustworthy
- * source, then the newest quote, so the choice never depends on input order.
- */
-export function cheaperLeg(a: Leg, b: Leg): Leg {
-  const d =
-    a.pricePerPerson.price.amountMinor - b.pricePerPerson.price.amountMinor ||
-    a.durationMinutes - b.durationMinutes ||
-    cmp(a.mode, b.mode) ||
-    SOURCE_RANK[a.pricePerPerson.source] - SOURCE_RANK[b.pricePerPerson.source] ||
-    fetchedMs(b) - fetchedMs(a);
-  return d <= 0 ? a : b;
 }
 
 /**
@@ -74,64 +42,8 @@ export function searchRoutes(
   const total = nightsBetween(input.startDate, input.endDate);
   const removedMinNights = options?.removedMinNights ?? 0;
   const cities = input.cities;
-  const cityById = new Map(cities.map((c) => [c.id, c]));
-
-  // When several modes serve the same pair, the cheapest wins (v1 limitation).
-  const legs = new Map<string, Leg>();
-  for (const l of input.legs) {
-    if (l.from === l.to) continue;
-    const key = `${l.from}\u0000${l.to}`;
-    const prev = legs.get(key);
-    legs.set(key, prev ? cheaperLeg(prev, l) : l);
-  }
-  const leg = (from: string, to: string) => legs.get(`${from}\u0000${to}`);
-
-  // Pairs searched and confirmed to have no service. A priced leg always wins over this.
-  const unavailable = new Set((input.unavailablePairs ?? []).map((p) => `${p.from}\u0000${p.to}`));
-  const located = (id: string) => {
-    const c = cityById.get(id);
-    return c && c.lat !== undefined && c.lng !== undefined ? { id, lat: c.lat, lng: c.lng } : undefined;
-  };
-  const estimates = new Map<string, Leg | null>();
-  type Resolved = { leg: Leg; estimated: boolean } | "unavailable" | "unpriced";
-  /** Intercity leg: priced, else unavailable, else estimated from coordinates, else unpriced. */
-  const resolveIntercity = (from: string, to: string): Resolved => {
-    const priced = leg(from, to);
-    if (priced) return { leg: priced, estimated: false };
-    const key = `${from}\u0000${to}`;
-    if (unavailable.has(key)) return "unavailable";
-    let est = estimates.get(key);
-    if (est === undefined) {
-      const a = located(from);
-      const b = located(to);
-      est = a && b ? estimateLeg(a, b, input.currency) : null;
-      estimates.set(key, est);
-    }
-    return est ? { leg: est, estimated: true } : "unpriced";
-  };
-
-  // Fares reduced per (home, outboundTo, returnFrom) with the same order as the
-  // final choice, so duplicates never depend on input order.
-  const fares = new Map<string, InternationalCandidate>();
-  const fareOutbound = new Set<string>();
-  for (const f of input.longHaulFares ?? []) {
-    const key = JSON.stringify([f.home, f.outboundTo, f.returnFrom]);
-    const cand = fareCandidate(f);
-    const prev = fares.get(key);
-    fares.set(key, prev ? betterInternational(prev, cand) : cand);
-    fareOutbound.add(JSON.stringify([f.home, f.outboundTo]));
-  }
-
-  const lodging = new Map<string, Quote>(input.cityCosts.map((c) => [c.cityId, c.lodgingPerPersonPerNight]));
-  const daily = new Map<string, Quote>(input.cityCosts.map((c) => [c.cityId, c.dailySpendPerPerson]));
-
-  const pinnedCityIds = [...(input.mustInclude ?? []), ...input.fixedEvents.map((e) => e.cityId)];
-  const resolvedScores = resolvePreferenceScores(input.preferences, input.preferenceBoards, pinnedCityIds);
-  const weight = new Map<string, number>();
-  for (const [pairKey, entry] of resolvedScores) {
-    const cityId = pairKey.slice(pairKey.indexOf("\u0000") + 1);
-    weight.set(cityId, (weight.get(cityId) ?? 0) + entry.weight);
-  }
+  const ctx = createPlanContext(input);
+  const { cityById, resolveIntercity, canFlyOutTo, weight } = ctx;
 
   const events: AllocationEvent[] = input.fixedEvents.map((e) => ({
     cityId: e.cityId,
@@ -158,37 +70,6 @@ export function searchRoutes(
     rejections[r] += 1;
   };
   const routes: RoutePlan[] = [];
-  const travelerIds = input.travelers.map((t) => t.id);
-
-  // Reachable at trip start by a one-way leg or by any fare flying into the city.
-  const canFlyOutTo = (cityId: string) =>
-    input.travelers.every(
-      (t) => leg(t.home, cityId) !== undefined || fareOutbound.has(JSON.stringify([t.home, cityId])),
-    );
-
-  // Best way for one home to fly into `first` and out of `last`; cached per triple.
-  const intlCache = new Map<string, InternationalOption | null>();
-  const internationalFor = (home: string, first: string, last: string): InternationalOption | null => {
-    const key = JSON.stringify([home, first, last]);
-    const hit = intlCache.get(key);
-    if (hit !== undefined) return hit;
-    const out = leg(home, first);
-    const back = leg(last, home);
-    const pair = out && back ? pairCandidate(out, back) : undefined;
-    const fare = fares.get(key);
-    const best = pair && fare ? betterInternational(fare, pair) : (fare ?? pair);
-    const result: InternationalOption | null = best
-      ? {
-          priceMinor: best.priceMinor,
-          outboundMinutes: best.outboundMinutes,
-          returnMinutes: best.returnMinutes,
-          sources: best.sources,
-          ticket: best.ticket,
-        }
-      : null;
-    intlCache.set(key, result);
-    return result;
-  };
 
   // Allocation depends on order only through event coverage, so orderings that
   // differ by permuting non-event cities between event cities share one result.
@@ -241,99 +122,14 @@ export function searchRoutes(
     const last = must(seq[seq.length - 1], "last city");
     if (endCity !== undefined && last !== endCity) return;
     const first = must(seq[0], "first city");
-    const international = new Map<string, InternationalOption>();
-    for (const t of input.travelers) {
-      const opt = internationalFor(t.home, first, last);
-      if (!opt) return reject("missing_home_leg");
-      international.set(t.id, opt);
-    }
+    const international = ctx.internationalOptions(first, last);
+    if (!international) return reject("missing_home_leg");
     stats.sequencesEvaluated += 1;
 
     const alloc = allocate(seq);
     if (!alloc) return reject("no_valid_allocation");
 
-    let cursor = alloc.startNight;
-    const stops: Stop[] = seq.map((cityId, i) => {
-      const nights = must(alloc.nights[i], "nights");
-      const stop: Stop = {
-        cityId,
-        nights,
-        firstNight: cursor,
-        checkIn: dateAt(cursor),
-        checkOut: dateAt(cursor + nights),
-      };
-      cursor += nights;
-      return stop;
-    });
-    const effectiveStartDate = dateAt(alloc.startNight);
-    const effectiveEndDate = dateAt(cursor);
-    const totalNights = cursor - alloc.startNight;
-
-    const resolved = seq.slice(1).map((id, i) => {
-      const r = resolveIntercity(must(seq[i], "city"), id);
-      if (typeof r === "string") throw new Error("intercity leg unresolved after pruning");
-      return { r, from: must(seq[i], "city"), to: id };
-    });
-    const intercityLegs = resolved.map((x) => x.r.leg);
-    const estimatedLegs = resolved.filter((x) => x.r.estimated).map((x) => ({ from: x.from, to: x.to }));
-
-    const travelerCosts = computeTravelerCosts({
-      currency: input.currency,
-      travelers: input.travelers,
-      stops,
-      intercityLegs,
-      international,
-      lodging,
-      daily,
-    });
-
-    // Budgets are soft: over-budget routes stay feasible and carry an anonymous count for 3+ travelers.
-    const overBudgetCount = input.travelers.reduce((count, t, i) => {
-      const c = must(travelerCosts[i], "traveler cost");
-      return count + (t.budgetCeiling !== undefined && c.total.amountMinor > t.budgetCeiling.amountMinor ? 1 : 0);
-    }, 0);
-
-    const intercityMinutes = intercityLegs.reduce((n, l) => n + l.durationMinutes, 0);
-    const intlMinutes = [...international.values()].reduce((n, o) => n + o.outboundMinutes + o.returnMinutes, 0);
-    const included = new Set(seq);
-    const metrics: RoutePlan["metrics"] = {
-      startDate: effectiveStartDate,
-      endDate: effectiveEndDate,
-      totalNights,
-      totalCostPerTraveler: travelerCosts.map((c) => ({ travelerId: c.travelerId, total: c.total })),
-      groupTotal: sumMoney(
-        travelerCosts.map((c) => c.total),
-        input.currency,
-      ),
-      // Mean international minutes per traveler, rounded: travelers fly different legs.
-      totalTravelMinutes: intercityMinutes + Math.round(intlMinutes / input.travelers.length),
-      transfers: intercityLegs.length,
-      satisfaction: computeSatisfaction(
-        input.preferences,
-        travelerIds,
-        stops,
-        input.preferenceBoards,
-        pinnedCityIds,
-        resolvedScores,
-      ),
-      citiesIncluded: [...seq],
-      citiesExcluded: cities.filter((c) => !included.has(c.id)).map((c) => c.id),
-      estimatedLegs,
-      priceSources: sortSources(travelerCosts.flatMap((c) => c.priceSources)),
-    };
-    if (input.travelers.length >= 3) {
-      metrics.overBudgetCount = overBudgetCount;
-    }
-    routes.push({
-      id: JSON.stringify(seq),
-      startDate: effectiveStartDate,
-      endDate: effectiveEndDate,
-      totalNights,
-      stops,
-      intercityLegs,
-      travelerCosts,
-      metrics,
-    });
+    routes.push(ctx.buildPlan(seq, alloc.nights, alloc.startNight, dateAt, international));
   };
 
   const minOf = (id: string) => must(cityById.get(id), "city").minNights;
