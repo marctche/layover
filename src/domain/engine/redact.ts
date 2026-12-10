@@ -5,14 +5,20 @@ import type { EngineError, RouteOptionsResult, RoutePlan } from "./types";
 // engine result must pass through one of these before it leaves the server.
 // Server code should import these, never return raw engine output.
 
-/** Strips headroom from every entry except the viewer's own. */
+/** Strips headroom and isOverBudget from every entry except the viewer's own, and omits overBudgetCount for < 3 travelers. */
 export function redactForViewer(route: RoutePlan, viewerId: string): RoutePlan {
+  const metrics = { ...route.metrics };
+  if (route.travelerCosts.length < 3) {
+    delete metrics.overBudgetCount;
+  }
   return {
     ...route,
+    metrics,
     travelerCosts: route.travelerCosts.map((c) => {
       if (c.travelerId === viewerId) return c;
       const rest = { ...c };
       delete rest.headroom;
+      delete rest.isOverBudget;
       return rest;
     }),
   };

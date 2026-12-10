@@ -20,7 +20,8 @@ function computeDropOptions(input: TripInput): DropOption[] {
   return (input.accepted ?? [])
     .filter((id) => !locked.has(id) && !pinned.has(id))
     .map((cityId): DropOption => {
-      const { routes } = searchRoutes(withoutCity(input, cityId));
+      const removedMinNights = input.cities.find((c) => c.id === cityId)?.minNights ?? 0;
+      const { routes } = searchRoutes(withoutCity(input, cityId), { removedMinNights });
       return { cityId, feasibleCount: routes.length, cheapest: bestFor("cheapest", routes) };
     });
 }

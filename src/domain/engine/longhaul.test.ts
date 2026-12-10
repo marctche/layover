@@ -113,11 +113,11 @@ describe("fare-only travelers", () => {
   });
 
   it("prices a fare-only route with the fare and the fare's minutes", () => {
-    // A>C: 6 nights across A (2..4) and C (2..4). Lodging 80 + daily 50 = 130/night * 6 = 780,
-    // intercity 100, fare 700 -> 1580.00.
+    // A>C omits B (2 nights): 4 nights across A (2) and C (2). Lodging 80 + daily 50 = 130/night * 4 = 520,
+    // intercity 100, fare 700 -> 1320.00.
     const { routes } = searchRoutes(fareOnly(fare("H", "A", "C", 500, 550, 700)));
     const ac = routes.find((r) => r.id === JSON.stringify(["A", "C"]))!;
-    expect(ac.travelerCosts[0]!.total.amountMinor).toBe(158_000);
+    expect(ac.travelerCosts[0]!.total.amountMinor).toBe(132_000);
     expect(ac.metrics.totalTravelMinutes).toBe(60 + 500 + 550);
   });
 });
@@ -180,13 +180,14 @@ describe("budgets use the chosen international total", () => {
   // T1 ceiling 1650.00: fare route total 900 + 690 = 1590.00 fits (headroom 60.00); pair route 1710.00 does not.
   const f = fare("H1", "A", "B", 610, 630, 900);
 
-  it("is feasible only because of the fare", () => {
+  it("stays within budget only because of the fare", () => {
     const ok = best(withFares(withCeiling(miniTrip(), "T1", 165_000), f));
     expect(ok.travelerCosts[0]!.headroom?.amountMinor).toBe(6_000);
+    expect(ok.travelerCosts[0]!.isOverBudget).toBe(false);
 
-    const without = generateRouteOptions(withCeiling(miniTrip(), "T1", 165_000));
-    expect(without.ok).toBe(false);
-    if (!without.ok) expect(without.errors[0]?.rejections?.over_budget).toBe(1);
+    const without = best(withCeiling(miniTrip(), "T1", 165_000));
+    expect(without.travelerCosts[0]!.headroom?.amountMinor).toBe(-6_000);
+    expect(without.travelerCosts[0]!.isOverBudget).toBe(true);
   });
 
   it("redaction still strips other travelers' headroom when fares are present", () => {

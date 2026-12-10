@@ -79,10 +79,15 @@ export interface TravelerCost {
   internationalTicket: "one_way_pair" | "fare";
   /** Ceiling minus total. Only this traveler's own entry carries it. */
   headroom?: Money;
+  /** True when total exceeds this traveler's budgetCeiling. Only this traveler's own entry carries it. */
+  isOverBudget?: boolean;
   priceSources: PriceSource[];
 }
 
 export interface RouteMetrics {
+  startDate: string;
+  endDate: string;
+  totalNights: number;
   totalCostPerTraveler: { travelerId: string; total: Money }[];
   groupTotal: Money;
   totalTravelMinutes: number;
@@ -93,11 +98,16 @@ export interface RouteMetrics {
   /** Intercity legs priced by distance heuristic rather than a quote. Empty when every leg is quoted. */
   estimatedLegs: { from: string; to: string }[];
   priceSources: PriceSource[];
+  /** Anonymous count of travelers over budget. Omitted when fewer than 3 travelers. */
+  overBudgetCount?: number;
 }
 
 export interface RoutePlan {
   /** JSON array of city ids in visiting order, e.g. `["tokyo","seoul"]`. Unique per plan. */
   id: string;
+  startDate: string;
+  endDate: string;
+  totalNights: number;
   stops: Stop[];
   intercityLegs: Leg[];
   travelerCosts: TravelerCost[];

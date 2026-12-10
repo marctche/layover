@@ -21,19 +21,28 @@ describe("Asia demo fixture", () => {
     }
   });
 
-  it("keeps every traveler within their own ceiling", () => {
+  it("computes signed headroom and overBudgetCount for every traveler", () => {
     for (const { route } of run().alternatives) {
+      let overCount = 0;
       for (const t of asiaDemo.travelers) {
         const cost = route.travelerCosts.find((c) => c.travelerId === t.id)!;
-        expect(cost.total.amountMinor).toBeLessThanOrEqual(t.budgetCeiling!.amountMinor);
-        expect(cost.headroom?.amountMinor).toBe(t.budgetCeiling!.amountMinor - cost.total.amountMinor);
+        const expectedHeadroom = t.budgetCeiling!.amountMinor - cost.total.amountMinor;
+        expect(cost.headroom?.amountMinor).toBe(expectedHeadroom);
+        expect(cost.isOverBudget).toBe(expectedHeadroom < 0);
+        if (expectedHeadroom < 0) overCount += 1;
       }
+      expect(route.metrics.overBudgetCount).toBe(overCount);
     }
   });
 
-  it("allocates exactly the trip's 14 nights and only uses synthetic prices", () => {
+  it("stays within the 14-night outer window and only uses synthetic prices", () => {
     for (const { route } of run().alternatives) {
-      expect(route.stops.reduce((n, s) => n + s.nights, 0)).toBe(14);
+      const sumNights = route.stops.reduce((n, s) => n + s.nights, 0);
+      expect(sumNights).toBeLessThanOrEqual(14);
+      expect(route.totalNights).toBe(sumNights);
+      expect(route.metrics.totalNights).toBe(sumNights);
+      expect(route.startDate >= asiaDemo.startDate).toBe(true);
+      expect(route.endDate <= asiaDemo.endDate).toBe(true);
       expect(route.metrics.priceSources).toEqual(["synthetic"]);
     }
   });

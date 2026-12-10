@@ -2,7 +2,8 @@ import { dateOfNight, nightIndexOf, nightsBetween } from "../dates/dates";
 import { sumMoney } from "../money/money";
 import type { Leg, Quote, TripInput } from "../trip/types";
 import { estimateLeg } from "./estimate";
-import { allocateNights, type AllocationEvent } from "./allocate";
+import { allocateWindow, type AllocationEvent } from "./allocate";
+import { resolvePreferenceScores } from "./preferences";
 import {
   betterInternational,
   computeSatisfaction,
@@ -62,8 +63,16 @@ export interface SearchStats {
   allocationRuns: number;
 }
 
-export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejections: RejectionSummary; stats: SearchStats } {
+export interface SearchOptions {
+  removedMinNights?: number;
+}
+
+export function searchRoutes(
+  input: TripInput,
+  options?: SearchOptions,
+): { routes: RoutePlan[]; rejections: RejectionSummary; stats: SearchStats } {
   const total = nightsBetween(input.startDate, input.endDate);
+  const removedMinNights = options?.removedMinNights ?? 0;
   const cities = input.cities;
   const cityById = new Map(cities.map((c) => [c.id, c]));
 
@@ -116,8 +125,13 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
   const lodging = new Map<string, Quote>(input.cityCosts.map((c) => [c.cityId, c.lodgingPerPersonPerNight]));
   const daily = new Map<string, Quote>(input.cityCosts.map((c) => [c.cityId, c.dailySpendPerPerson]));
 
+  const pinnedCityIds = [...(input.mustInclude ?? []), ...input.fixedEvents.map((e) => e.cityId)];
+  const resolvedScores = resolvePreferenceScores(input.preferences, input.preferenceBoards, pinnedCityIds);
   const weight = new Map<string, number>();
-  for (const p of input.preferences) weight.set(p.cityId, (weight.get(p.cityId) ?? 0) + p.score);
+  for (const [pairKey, entry] of resolvedScores) {
+    const cityId = pairKey.slice(pairKey.indexOf("\u0000") + 1);
+    weight.set(cityId, (weight.get(cityId) ?? 0) + entry.weight);
+  }
 
   const events: AllocationEvent[] = input.fixedEvents.map((e) => ({
     cityId: e.cityId,
@@ -181,8 +195,12 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
   // The cache lives for this call only; the domain layer keeps no module state.
   const eventCities = new Set(events.map((e) => e.cityId));
   const stats: SearchStats = { sequencesEvaluated: 0, allocationRuns: 0 };
-  const allocCache = new Map<string, Map<string, number> | null>();
-  const allocate = (seq: string[]): number[] | null => {
+  const allocCache = new Map<string, { startNight: number; nights: Map<string, number> } | null>();
+  const allocate = (seq: string[]): { startNight: number; nights: number[] } | null => {
+    const included = new Set(seq);
+    const omittedMinNights = cities.reduce((sum, c) => sum + (included.has(c.id) ? 0 : c.minNights), 0);
+    const targetNights = total - omittedMinNights - removedMinNights;
+
     // JSON keeps ids intact: joining with a delimiter collides on ids that contain it.
     const parts: (string | string[])[] = [];
     let segment: string[] = [];
@@ -193,29 +211,30 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
       } else segment.push(id);
     }
     parts.push(segment.sort());
-    const key = JSON.stringify(parts);
+    const key = JSON.stringify([parts, targetNights]);
     let hit = allocCache.get(key);
     if (hit === undefined) {
       stats.allocationRuns += 1;
-      const r = allocateNights(
-      seq.map((id) => {
-        const c = must(cityById.get(id), "city");
-        const o: { id: string; minNights: number; maxNights?: number; weight: number } = {
-          id,
-          minNights: c.minNights,
-          weight: weight.get(id) ?? 0,
-        };
-        if (c.maxNights !== undefined) o.maxNights = c.maxNights;
-        return o;
-      }),
-      total,
-      events,
+      const r = allocateWindow(
+        seq.map((id) => {
+          const c = must(cityById.get(id), "city");
+          const o: { id: string; minNights: number; maxNights?: number; weight: number } = {
+            id,
+            minNights: c.minNights,
+            weight: weight.get(id) ?? 0,
+          };
+          if (c.maxNights !== undefined) o.maxNights = c.maxNights;
+          return o;
+        }),
+        total,
+        targetNights,
+        events,
       );
-      hit = r.ok ? new Map(seq.map((id, i) => [id, must(r.nights[i], "nights")])) : null;
+      hit = r.ok ? { startNight: r.startNight, nights: new Map(seq.map((id, i) => [id, must(r.nights[i], "nights")])) } : null;
       allocCache.set(key, hit);
     }
     const cached = hit;
-    return cached ? seq.map((id) => must(cached.get(id), "cached nights")) : null;
+    return cached ? { startNight: cached.startNight, nights: seq.map((id) => must(cached.nights.get(id), "cached nights")) } : null;
   };
 
   const evaluate = (seq: string[]) => {
@@ -230,11 +249,10 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
     }
     stats.sequencesEvaluated += 1;
 
-    const allocated = allocate(seq);
-    if (!allocated) return reject("no_valid_allocation");
-    const alloc = { nights: allocated };
+    const alloc = allocate(seq);
+    if (!alloc) return reject("no_valid_allocation");
 
-    let cursor = 0;
+    let cursor = alloc.startNight;
     const stops: Stop[] = seq.map((cityId, i) => {
       const nights = must(alloc.nights[i], "nights");
       const stop: Stop = {
@@ -247,6 +265,9 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
       cursor += nights;
       return stop;
     });
+    const effectiveStartDate = dateAt(alloc.startNight);
+    const effectiveEndDate = dateAt(cursor);
+    const totalNights = cursor - alloc.startNight;
 
     const resolved = seq.slice(1).map((id, i) => {
       const r = resolveIntercity(must(seq[i], "city"), id);
@@ -266,36 +287,52 @@ export function searchRoutes(input: TripInput): { routes: RoutePlan[]; rejection
       daily,
     });
 
-    // Budgets are hard. Only a count leaves this function.
-    const over = input.travelers.some((t, i) => {
+    // Budgets are soft: over-budget routes stay feasible and carry an anonymous count for 3+ travelers.
+    const overBudgetCount = input.travelers.reduce((count, t, i) => {
       const c = must(travelerCosts[i], "traveler cost");
-      return t.budgetCeiling !== undefined && c.total.amountMinor > t.budgetCeiling.amountMinor;
-    });
-    if (over) return reject("over_budget");
+      return count + (t.budgetCeiling !== undefined && c.total.amountMinor > t.budgetCeiling.amountMinor ? 1 : 0);
+    }, 0);
 
     const intercityMinutes = intercityLegs.reduce((n, l) => n + l.durationMinutes, 0);
     const intlMinutes = [...international.values()].reduce((n, o) => n + o.outboundMinutes + o.returnMinutes, 0);
     const included = new Set(seq);
+    const metrics: RoutePlan["metrics"] = {
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate,
+      totalNights,
+      totalCostPerTraveler: travelerCosts.map((c) => ({ travelerId: c.travelerId, total: c.total })),
+      groupTotal: sumMoney(
+        travelerCosts.map((c) => c.total),
+        input.currency,
+      ),
+      // Mean international minutes per traveler, rounded: travelers fly different legs.
+      totalTravelMinutes: intercityMinutes + Math.round(intlMinutes / input.travelers.length),
+      transfers: intercityLegs.length,
+      satisfaction: computeSatisfaction(
+        input.preferences,
+        travelerIds,
+        stops,
+        input.preferenceBoards,
+        pinnedCityIds,
+        resolvedScores,
+      ),
+      citiesIncluded: [...seq],
+      citiesExcluded: cities.filter((c) => !included.has(c.id)).map((c) => c.id),
+      estimatedLegs,
+      priceSources: sortSources(travelerCosts.flatMap((c) => c.priceSources)),
+    };
+    if (input.travelers.length >= 3) {
+      metrics.overBudgetCount = overBudgetCount;
+    }
     routes.push({
       id: JSON.stringify(seq),
+      startDate: effectiveStartDate,
+      endDate: effectiveEndDate,
+      totalNights,
       stops,
       intercityLegs,
       travelerCosts,
-      metrics: {
-        totalCostPerTraveler: travelerCosts.map((c) => ({ travelerId: c.travelerId, total: c.total })),
-        groupTotal: sumMoney(
-          travelerCosts.map((c) => c.total),
-          input.currency,
-        ),
-        // Mean international minutes per traveler, rounded: travelers fly different legs.
-        totalTravelMinutes: intercityMinutes + Math.round(intlMinutes / input.travelers.length),
-        transfers: intercityLegs.length,
-        satisfaction: computeSatisfaction(input.preferences, travelerIds, stops),
-        citiesIncluded: [...seq],
-        citiesExcluded: cities.filter((c) => !included.has(c.id)).map((c) => c.id),
-        estimatedLegs,
-        priceSources: sortSources(travelerCosts.flatMap((c) => c.priceSources)),
-      },
+      metrics,
     });
   };
 

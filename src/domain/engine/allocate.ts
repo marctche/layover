@@ -15,6 +15,7 @@ export interface AllocationEvent {
 }
 
 export type AllocationResult = { ok: true; nights: number[] } | { ok: false };
+export type WindowAllocationResult = { ok: true; startNight: number; nights: number[] } | { ok: false };
 
 interface Reach {
   /** forward[p][s]: first p cities can end exactly at night s. */
@@ -105,4 +106,55 @@ export function allocateNights(
   }
 
   return { ok: true, nights: lo };
+}
+
+/**
+ * Allocates nights for `order` within outer window `[0, outerNights)`, aiming
+ * for `targetNights` total nights. When `events` is empty, the route starts at
+ * night 0 and ends at `targetNights`. When `events` is non-empty, fixed events
+ * remain pinned to their exact nights and the route slides/contracts inward.
+ */
+export function allocateWindow(
+  order: readonly AllocationCity[],
+  outerNights: number,
+  targetNights: number,
+  events: readonly AllocationEvent[],
+): WindowAllocationResult {
+  const k = order.length;
+  if (k === 0 || outerNights <= 0) return { ok: false };
+
+  const sumMin = order.reduce((s, c) => s + c.minNights, 0);
+  const sumMax = order.reduce((s, c) => s + Math.min(c.maxNights ?? outerNights, outerNights), 0);
+  if (sumMin > outerNights) return { ok: false };
+
+  const maxFeasible = Math.min(outerNights, sumMax);
+  if (sumMin > maxFeasible) return { ok: false };
+
+  const clampedTarget = Math.max(sumMin, Math.min(targetNights, maxFeasible));
+
+  if (events.length === 0) {
+    const r = allocateNights(order, clampedTarget, []);
+    return r.ok ? { ok: true, startNight: 0, nights: r.nights } : { ok: false };
+  }
+
+  const earliestFirst = Math.min(...events.map((e) => e.firstNight));
+  const latestLast = Math.max(...events.map((e) => e.lastNight));
+
+  for (let total = clampedTarget; total <= maxFeasible; total++) {
+    const minS = Math.max(0, latestLast + 1 - total);
+    const maxS = Math.min(earliestFirst, outerNights - total);
+    if (minS > maxS) continue;
+
+    for (let s = minS; s <= maxS; s++) {
+      const shifted = events.map((e) => ({
+        cityId: e.cityId,
+        firstNight: e.firstNight - s,
+        lastNight: e.lastNight - s,
+      }));
+      const r = allocateNights(order, total, shifted);
+      if (r.ok) return { ok: true, startNight: s, nights: r.nights };
+    }
+  }
+
+  return { ok: false };
 }

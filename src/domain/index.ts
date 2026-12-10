@@ -1,5 +1,7 @@
 export { generateRouteOptions } from "./engine/generate";
 export { compareRoutes } from "./engine/compare";
+export { scorePreferenceBoard } from "./engine/preferences";
+export type { CityBoardScore } from "./engine/preferences";
 export { redactForViewer, redactOptionsForViewer, redactSimulationForViewer } from "./engine/redact";
 export { simulateChange } from "./engine/simulate";
 export { MAX_CANDIDATE_CITIES, MAX_TRIP_NIGHTS } from "./engine/validate";

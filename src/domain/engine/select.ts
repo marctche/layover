@@ -6,6 +6,8 @@ export const DEFAULT_MAX_ALTERNATIVES = 3;
 const cost = (r: RoutePlan) => r.metrics.groupTotal.amountMinor;
 const minutes = (r: RoutePlan) => r.metrics.totalTravelMinutes;
 const sat = (r: RoutePlan) => r.metrics.satisfaction;
+// Read travelerCosts directly so 1-2 traveler trips still tie-break on budget fit before redaction.
+const overCount = (r: RoutePlan) => r.travelerCosts.filter((c) => c.isOverBudget).length;
 const byId = (a: RoutePlan, b: RoutePlan) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 function dominates(a: RoutePlan, b: RoutePlan): boolean {
@@ -30,9 +32,9 @@ export type Objective = "cheapest" | "most_wanted" | "least_travel";
 
 // Each objective's primary key, then deterministic tie-breaks.
 const COMPARATORS: Record<Objective, (a: RoutePlan, b: RoutePlan) => number> = {
-  cheapest: (a, b) => cost(a) - cost(b) || minutes(a) - minutes(b) || sat(b) - sat(a) || byId(a, b),
-  most_wanted: (a, b) => sat(b) - sat(a) || cost(a) - cost(b) || minutes(a) - minutes(b) || byId(a, b),
-  least_travel: (a, b) => minutes(a) - minutes(b) || cost(a) - cost(b) || sat(b) - sat(a) || byId(a, b),
+  cheapest: (a, b) => cost(a) - cost(b) || minutes(a) - minutes(b) || sat(b) - sat(a) || overCount(a) - overCount(b) || byId(a, b),
+  most_wanted: (a, b) => sat(b) - sat(a) || cost(a) - cost(b) || minutes(a) - minutes(b) || overCount(a) - overCount(b) || byId(a, b),
+  least_travel: (a, b) => minutes(a) - minutes(b) || cost(a) - cost(b) || sat(b) - sat(a) || overCount(a) - overCount(b) || byId(a, b),
 };
 
 export const OBJECTIVES: readonly Objective[] = ["cheapest", "most_wanted", "least_travel"];
@@ -74,7 +76,10 @@ export function pickAlternatives(front: readonly RoutePlan[], max: number): Rout
   while (chosen.length < max) {
     const rest = front.filter((r) => !chosen.some((c) => c.route.id === r.id));
     if (rest.length === 0) break;
-    const scored = rest.map((r) => ({ r, d: Math.min(...chosen.map((c) => distance(c.route, r))) }));
+    const needsWithinBudget = chosen.every((c) => overCount(c.route) > 0);
+    const pool = needsWithinBudget ? rest.filter((r) => overCount(r) === 0) : [];
+    const candidates = pool.length > 0 ? pool : rest;
+    const scored = candidates.map((r) => ({ r, d: Math.min(...chosen.map((c) => distance(c.route, r))) }));
     scored.sort((a, b) => b.d - a.d || cost(a.r) - cost(b.r) || byId(a.r, b.r));
     chosen.push({ route: must(scored[0], "filler").r, labels: ["pareto_alternative"] });
   }

@@ -58,6 +58,13 @@ export interface Preference {
   score: -2 | -1 | 0 | 1 | 2;
 }
 
+export interface PreferenceBoard {
+  travelerId: string;
+  loveIt: string[];
+  sure: string[];
+  pass: string[];
+}
+
 /**
  * One long-haul ticket covering both directions: home to `outboundTo` at the
  * start of the trip, `returnFrom` to home at the end (open-jaw when they differ).
@@ -89,6 +96,7 @@ export interface TripInput {
   cityCosts: CityCosts[];
   fixedEvents: FixedEvent[];
   preferences: Preference[];
+  preferenceBoards?: PreferenceBoard[];
   /** Cities the user flagged as must-visit. Cannot be dropped, even to explain an infeasible plan. */
   mustInclude?: string[];
   /**
