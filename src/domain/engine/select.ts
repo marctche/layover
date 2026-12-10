@@ -1,3 +1,5 @@
+import type { TripInput } from "../trip/types";
+import { resolvePreferenceScores } from "./preferences";
 import type { AlternativeLabel, RouteAlternative, RoutePlan } from "./types";
 import { must } from "./util";
 
@@ -6,7 +8,7 @@ export const DEFAULT_MAX_ALTERNATIVES = 3;
 const cost = (r: RoutePlan) => r.metrics.groupTotal.amountMinor;
 const minutes = (r: RoutePlan) => r.metrics.totalTravelMinutes;
 const sat = (r: RoutePlan) => r.metrics.satisfaction;
-// Read travelerCosts directly so 1-2 traveler trips still tie-break on budget fit before redaction.
+// Raw count from travelerCosts, used only when the trip has 3+ travelers (see comparators).
 const overCount = (r: RoutePlan) => r.travelerCosts.filter((c) => c.isOverBudget).length;
 const byId = (a: RoutePlan, b: RoutePlan) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -30,18 +32,25 @@ export function paretoFront(routes: readonly RoutePlan[]): RoutePlan[] {
 
 export type Objective = "cheapest" | "most_wanted" | "least_travel";
 
-// Each objective's primary key, then deterministic tie-breaks.
-const COMPARATORS: Record<Objective, (a: RoutePlan, b: RoutePlan) => number> = {
-  cheapest: (a, b) => cost(a) - cost(b) || minutes(a) - minutes(b) || sat(b) - sat(a) || overCount(a) - overCount(b) || byId(a, b),
-  most_wanted: (a, b) => sat(b) - sat(a) || cost(a) - cost(b) || minutes(a) - minutes(b) || overCount(a) - overCount(b) || byId(a, b),
-  least_travel: (a, b) => minutes(a) - minutes(b) || cost(a) - cost(b) || sat(b) - sat(a) || overCount(a) - overCount(b) || byId(a, b),
-};
+type Comparator = (a: RoutePlan, b: RoutePlan) => number;
+
+// Each objective's primary key, then deterministic tie-breaks. `budgetAware` adds the private
+// over-budget count as a late tie-break; it is off for trips under three travelers, where that
+// tie-break would let a viewer infer another member's budget from route order or labels.
+function comparators(budgetAware: boolean): Record<Objective, Comparator> {
+  const over = (a: RoutePlan, b: RoutePlan) => (budgetAware ? overCount(a) - overCount(b) : 0);
+  return {
+    cheapest: (a, b) => cost(a) - cost(b) || minutes(a) - minutes(b) || sat(b) - sat(a) || over(a, b) || byId(a, b),
+    most_wanted: (a, b) => sat(b) - sat(a) || cost(a) - cost(b) || minutes(a) - minutes(b) || over(a, b) || byId(a, b),
+    least_travel: (a, b) => minutes(a) - minutes(b) || cost(a) - cost(b) || sat(b) - sat(a) || over(a, b) || byId(a, b),
+  };
+}
 
 export const OBJECTIVES: readonly Objective[] = ["cheapest", "most_wanted", "least_travel"];
 
-export function bestFor(objective: Objective, routes: readonly RoutePlan[]): RoutePlan | null {
+export function bestFor(objective: Objective, routes: readonly RoutePlan[], budgetAware = true): RoutePlan | null {
   if (routes.length === 0) return null;
-  return [...routes].sort(COMPARATORS[objective])[0] ?? null;
+  return [...routes].sort(comparators(budgetAware)[objective])[0] ?? null;
 }
 
 /** How different two plans are: cities, then order, then night counts. */
@@ -59,29 +68,101 @@ function distance(a: RoutePlan, b: RoutePlan): number {
   return symmetric * 10 + (orderDiffers ? 5 : 0) + nightsDiff;
 }
 
+const LABEL_ORDER: readonly AlternativeLabel[] = ["most_wanted", "within_budget", "more_balanced", "cheapest", "least_travel", "pareto_alternative"];
+
 /**
- * Picks up to `max` routes from the Pareto front. Label winners come first
- * (one route can hold several labels), then remaining slots go to the front
- * route most different from everything already chosen.
+ * More Balanced: among ALL feasible routes (not just the Pareto front, since a route covering more
+ * friends is often dominated), the one that gives at least one optional Love it city to strictly
+ * more travelers than Most Wanted, without adding a Pass and without losing more than one raw
+ * satisfaction point per traveler. Returns null when nothing qualifies. Reads raw boards inside the
+ * trusted boundary and exposes only the chosen route.
  */
-export function pickAlternatives(front: readonly RoutePlan[], max: number): RouteAlternative[] {
-  const chosen: { route: RoutePlan; labels: AlternativeLabel[] }[] = [];
-  for (const objective of OBJECTIVES) {
-    const winner = bestFor(objective, front);
-    if (!winner) continue;
-    const existing = chosen.find((c) => c.route.id === winner.id);
-    if (existing) existing.labels.push(objective);
-    else if (chosen.length < max) chosen.push({ route: winner, labels: [objective] });
+function moreBalanced(input: TripInput, routes: readonly RoutePlan[], mostWanted: RoutePlan, budgetAware: boolean): RoutePlan | null {
+  const pinned = new Set<string>([...(input.mustInclude ?? []), ...input.fixedEvents.map((e) => e.cityId)]);
+  const travelerIds = new Set(input.travelers.map((t) => t.id));
+  const favorites: Set<string>[] = [];
+  for (const board of input.preferenceBoards ?? []) {
+    if (!travelerIds.has(board.travelerId)) continue;
+    const loved = new Set(board.loveIt.filter((id) => !pinned.has(id)));
+    if (loved.size > 0) favorites.push(loved);
   }
+  if (favorites.length === 0) return null;
+
+  const coverage = (r: RoutePlan) => {
+    const included = new Set(r.stops.map((s) => s.cityId));
+    return favorites.filter((fav) => [...fav].some((id) => included.has(id))).length;
+  };
+  const scores = resolvePreferenceScores(input.preferences, input.preferenceBoards, pinned);
+  const passes = (r: RoutePlan) => {
+    let n = 0;
+    for (const t of input.travelers) for (const s of r.stops) if (scores.get(`${t.id}\u0000${s.cityId}`)?.skip) n += 1;
+    return n;
+  };
+
+  const cmax = coverage(mostWanted);
+  const vmax = passes(mostWanted);
+  const floor = sat(mostWanted) - input.travelers.length;
+  const pool = routes
+    .filter((r) => sat(r) >= floor && passes(r) <= vmax)
+    .map((r) => ({ r, c: coverage(r) }))
+    .filter((x) => x.c > cmax);
+  if (pool.length === 0) return null;
+  const over = (a: RoutePlan, b: RoutePlan) => (budgetAware ? overCount(a) - overCount(b) : 0);
+  pool.sort((a, b) => b.c - a.c || sat(b.r) - sat(a.r) || cost(a.r) - cost(b.r) || minutes(a.r) - minutes(b.r) || over(a.r, b.r) || byId(a.r, b.r));
+  return pool[0]!.r;
+}
+
+/**
+ * Chooses the routes to show. Priority when slots are scarce: Most Wanted, the within-budget
+ * anchor, More Balanced, Cheapest, Least Travel, then farthest-apart Pareto fillers. A route that
+ * wins several labels takes one slot. Under three travelers every budget-dependent choice is off.
+ */
+export function selectAlternatives(
+  input: TripInput,
+  routes: readonly RoutePlan[],
+  max: number = DEFAULT_MAX_ALTERNATIVES,
+): { alternatives: RouteAlternative[]; paretoCount: number } {
+  const budgetAware = input.travelers.length >= 3;
+  const front = paretoFront(routes);
+  const mostWanted = bestFor("most_wanted", front, budgetAware);
+  if (!mostWanted) return { alternatives: [], paretoCount: 0 };
+  const cheapest = bestFor("cheapest", front, budgetAware);
+  const leastTravel = bestFor("least_travel", front, budgetAware);
+  const balanced = moreBalanced(input, routes, mostWanted, budgetAware);
+  const anchor =
+    budgetAware && input.travelers.some((t) => t.budgetCeiling !== undefined) && overCount(mostWanted) > 0
+      ? bestFor("cheapest", routes.filter((r) => overCount(r) === 0), true)
+      : null;
+
+  const chosen: RoutePlan[] = [];
+  const take = (r: RoutePlan | null) => {
+    if (r && chosen.length < max && !chosen.some((c) => c.id === r.id)) chosen.push(r);
+  };
+  take(mostWanted);
+  take(anchor);
+  take(balanced);
+  take(cheapest);
+  take(leastTravel);
   while (chosen.length < max) {
-    const rest = front.filter((r) => !chosen.some((c) => c.route.id === r.id));
+    const rest = front.filter((r) => !chosen.some((c) => c.id === r.id));
     if (rest.length === 0) break;
-    const needsWithinBudget = chosen.every((c) => overCount(c.route) > 0);
+    const needsWithinBudget = budgetAware && chosen.every((c) => overCount(c) > 0);
     const pool = needsWithinBudget ? rest.filter((r) => overCount(r) === 0) : [];
     const candidates = pool.length > 0 ? pool : rest;
-    const scored = candidates.map((r) => ({ r, d: Math.min(...chosen.map((c) => distance(c.route, r))) }));
+    const scored = candidates.map((r) => ({ r, d: Math.min(...chosen.map((c) => distance(c, r))) }));
     scored.sort((a, b) => b.d - a.d || cost(a.r) - cost(b.r) || byId(a.r, b.r));
-    chosen.push({ route: must(scored[0], "filler").r, labels: ["pareto_alternative"] });
+    chosen.push(must(scored[0], "filler").r);
   }
-  return chosen;
+
+  const alternatives = chosen.map((route): RouteAlternative => {
+    const labels = new Set<AlternativeLabel>();
+    if (route.id === mostWanted.id) labels.add("most_wanted");
+    if (anchor && route.id === anchor.id) labels.add("within_budget");
+    if (balanced && route.id === balanced.id) labels.add("more_balanced");
+    if (cheapest && route.id === cheapest.id) labels.add("cheapest");
+    if (leastTravel && route.id === leastTravel.id) labels.add("least_travel");
+    if (labels.size === 0) labels.add("pareto_alternative");
+    return { route, labels: LABEL_ORDER.filter((l) => labels.has(l)) };
+  });
+  return { alternatives, paretoCount: front.length };
 }

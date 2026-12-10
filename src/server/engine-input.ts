@@ -16,7 +16,7 @@ import type {
 } from "./store";
 
 /** Bump when the engine's behaviour changes, so saved runs are not reused across versions. */
-export const ENGINE_VERSION = "2026-11-10.1";
+export const ENGINE_VERSION = "2026-12-10.1";
 
 /** The one home every traveler departs from. Per-member home airports are stored but not mapped yet. */
 export const HOME_ID = "home";

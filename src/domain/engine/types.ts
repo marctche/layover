@@ -102,6 +102,13 @@ export interface RouteMetrics {
   overBudgetCount?: number;
 }
 
+/** Informational marker on one intercity leg of a route priced by `evaluateRoute`. */
+export interface LegFlag {
+  from: string;
+  to: string;
+  flag: "long_travel_day";
+}
+
 export interface RoutePlan {
   /** JSON array of city ids in visiting order, e.g. `["tokyo","seoul"]`. Unique per plan. */
   id: string;
@@ -112,9 +119,17 @@ export interface RoutePlan {
   intercityLegs: Leg[];
   travelerCosts: TravelerCost[];
   metrics: RouteMetrics;
+  /** Set by `evaluateRoute` only. */
+  legFlags?: LegFlag[];
 }
 
-export type AlternativeLabel = "cheapest" | "most_wanted" | "least_travel" | "pareto_alternative";
+export type AlternativeLabel =
+  | "most_wanted"
+  | "within_budget"
+  | "more_balanced"
+  | "cheapest"
+  | "least_travel"
+  | "pareto_alternative";
 
 export interface RouteAlternative {
   labels: AlternativeLabel[];

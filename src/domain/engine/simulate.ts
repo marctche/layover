@@ -97,8 +97,9 @@ export function simulateChange(input: TripInput, change: CityChange): SimulateRe
   const proposed = searchRoutes(proposedInput, change.type === "remove" ? { removedMinNights: city.minNights } : undefined).routes;
 
   const outcomes = OBJECTIVES.map((objective): ObjectiveOutcome => {
-    const b = bestFor(objective, baseline);
-    const p = bestFor(objective, proposed);
+    const aware = input.travelers.length >= 3;
+    const b = bestFor(objective, baseline, aware);
+    const p = bestFor(objective, proposed, aware);
     let comparison: RouteComparison | null = null;
     if (b && p) {
       const result = compareRoutes(b, p);

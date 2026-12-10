@@ -13,6 +13,7 @@ import type {
   MemberRow,
   PlanningStore,
   PreferenceRow,
+  QuoteRow,
   Role,
   ScenarioRow,
   Store,
@@ -35,6 +36,7 @@ interface TripData {
   destinationConstraints: DestinationConstraintRow[];
   fixedEvents: FixedEventRow[];
   scenarios: ScenarioRow[];
+  quotes: QuoteRow[];
 }
 
 export class MemoryDb {
@@ -70,6 +72,7 @@ export class MemoryDb {
       destinationConstraints: [],
       fixedEvents: [],
       scenarios: [],
+      quotes: [],
     });
     return id;
   }
@@ -162,6 +165,7 @@ export class MemoryDb {
         return true;
       },
       listScenarios: async (t) => db.data(t).scenarios,
+      listQuotes: async (t) => db.data(t).quotes.map((q) => ({ ...q })),
       listCountries: async (t) => db.data(t).countries.map((c) => ({ ...c })),
       insertCountry: async (i) => {
         const row: CountryRow = { countryCode: i.countryCode, status: i.status, suggestedBy: i.suggestedBy };

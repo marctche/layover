@@ -15,7 +15,7 @@ export function CityScreen({ detail, workspace, trips, initials }: { detail: Cit
     <>
       <StampDefs />
       <Toaster position="bottom-center" />
-      <AppNav trips={trips} current={{ id: detail.tripId, name: detail.tripName }} active="cities" notifications={workspace.notifications} initials={initials} rankLocked={workspace.stage === "suggest_and_rate"} routesLocked />
+      <AppNav trips={trips} current={{ id: detail.tripId, name: detail.tripName }} active="cities" notifications={workspace.notifications} initials={initials} rankLocked={workspace.stage === "suggest_and_rate"} routesLocked={!(workspace.readyForRoutes || workspace.stage === "compare_routes" || workspace.stage === "approved")} />
       <main className="page pb-24 pt-28">
         <div className="mx-auto max-w-[820px]">
           <Link href={`/trips/${detail.tripId}#cities`} className="text-ink-muted hover:text-ink">← Back to {detail.tripName}</Link>
