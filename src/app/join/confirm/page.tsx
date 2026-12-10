@@ -9,8 +9,8 @@ export const metadata = { title: "Join a trip | Layover" };
 
 export default function ConfirmJoinPage() {
   return (
-    <main className="mx-auto w-full max-w-sm px-4 py-16">
-      <Suspense fallback={<p className="text-sm text-zinc-500">Loading...</p>}>
+    <main className="mx-auto w-full max-w-sm px-4 py-20">
+      <Suspense fallback={<p className="text-ink-muted">Loading...</p>}>
         <Confirm />
       </Suspense>
     </main>
@@ -27,25 +27,25 @@ async function Confirm() {
   const { preview } = state;
   return (
     <>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        {preview.inviterName ? `${preview.inviterName} invited you to` : "You are invited to"}
-      </p>
-      <h1 className="mt-1 text-2xl font-semibold tracking-tight">{preview.tripName}</h1>
-      <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-        {preview.memberCount} {preview.memberCount === 1 ? "person is" : "people are"} planning this trip. Joining
-        shares your name with them.
-      </p>
+      <div className="postcard p-6">
+        <p className="label">{preview.inviterName ? `${preview.inviterName} invited you to` : "You are invited to"}</p>
+        <h1 className="title mt-1" style={{ fontSize: "1.75rem" }}>{preview.tripName}</h1>
+        <p className="mt-3 text-ink-2">{preview.startDate && preview.endDate ? `${preview.startDate} to ${preview.endDate}` : "Dates open"}</p>
+        {preview.departureAirport ? <p className="mt-0.5 text-ink-2">Flies out of <span className="mono font-semibold text-ink">{preview.departureAirport}</span></p> : null}
+        <p className="mono mt-3 border-t border-hairline pt-3 text-xs text-ink-muted">{preview.memberCount} {preview.memberCount === 1 ? "traveler" : "travelers"}</p>
+      </div>
+      <p className="mt-4 text-ink-2">Joining shares your name with the group. Next you can set your private budget: friends only ever see the range it falls in.</p>
       <div className="mt-8 space-y-3">
         <form action={joinTripAction}>
           <button
             type="submit"
-            className="w-full rounded-md bg-zinc-900 px-4 py-3 font-medium text-white dark:bg-white dark:text-zinc-900"
+            className="btn btn-primary w-full"
           >
             Join trip
           </button>
         </form>
         <form action={declineInviteAction} className="text-center">
-          <button type="submit" className="text-sm text-zinc-600 underline dark:text-zinc-400">
+          <button type="submit" className="text-ink-muted underline">
             Not now
           </button>
         </form>

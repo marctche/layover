@@ -2,8 +2,9 @@
 // mapping is unit tested without a database and the engine never sees a guessed value.
 import { createHash } from "node:crypto";
 import { money } from "@/domain/money/money";
-import type { CityCosts, Leg, LongHaulFare, Quote, Traveler, TripInput } from "@/domain/trip/types";
+import type { CityCosts, Leg, LongHaulFare, PreferenceBoard, Quote, Traveler, TripInput } from "@/domain/trip/types";
 import type {
+  AnswerZone,
   DestinationConstraintRow,
   DestinationRow,
   FixedEventRow,
@@ -87,10 +88,37 @@ const byKey = <T>(key: (t: T) => string) => (a: T, b: T) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
+/** Rows written before the suggestion lifecycle have no status and count as accepted. */
+const isAccepted = (row: { status?: string }): boolean => row.status !== "suggested";
+
+/**
+ * Three-zone boards per member from stored answers. Inside a zone, ranked cities come first in
+ * their saved order; cities answered but not yet ranked follow in a stable order.
+ */
+function buildBoards(preferences: PreferenceRow[], acceptedIds: Set<string>): PreferenceBoard[] {
+  const byMember = new Map<string, Record<AnswerZone, PreferenceRow[]>>();
+  for (const p of preferences) {
+    if (!p.zone || !acceptedIds.has(p.destinationId)) continue;
+    const zones = byMember.get(p.userId) ?? { love_it: [], sure: [], pass: [] };
+    zones[p.zone].push(p);
+    byMember.set(p.userId, zones);
+  }
+  const order = (a: PreferenceRow, b: PreferenceRow) =>
+    (a.rankOrder ?? Number.MAX_SAFE_INTEGER) - (b.rankOrder ?? Number.MAX_SAFE_INTEGER) ||
+    (a.destinationId < b.destinationId ? -1 : a.destinationId > b.destinationId ? 1 : 0);
+  const ids = (rows: PreferenceRow[]) => rows.sort(order).map((r) => r.destinationId);
+  return [...byMember.entries()]
+    .map(([travelerId, z]) => ({ travelerId, loveIt: ids(z.love_it), sure: ids(z.sure), pass: ids(z.pass) }))
+    .sort(byKey((b) => b.travelerId));
+}
+
 export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputResult {
   const { trip, constraints } = snap;
   const issues = dateIssues(trip, constraints);
-  if (snap.destinations.length === 0) {
+  // Suggestions are ratable but not plannable: only accepted cities and events reach the engine.
+  const destinations = snap.destinations.filter(isAccepted);
+  const fixedEvents = snap.fixedEvents.filter((e) => isAccepted(e) && destinations.some((d) => d.id === e.destinationId));
+  if (destinations.length === 0) {
     issues.push({ code: "no_destinations", message: "Add at least one destination." });
   }
 
@@ -98,7 +126,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
 
   const currency = trip.baseCurrency;
   const stayOf = new Map(snap.destinationConstraints.map((d) => [d.destinationId, d]));
-  const cities = snap.destinations
+  const cities = destinations
     .map((d) => {
       const stay = stayOf.get(d.id);
       const city: TripInput["cities"][number] = { id: d.id, name: d.name, minNights: stay?.minNights ?? 1 };
@@ -170,31 +198,33 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
     legs: legs.sort(byKey(canonicalJson)),
     longHaulFares: longHaulFares.sort(byKey(canonicalJson)),
     cityCosts,
-    fixedEvents: snap.fixedEvents
+    fixedEvents: fixedEvents
       .map((e) => ({ id: e.id, cityId: e.destinationId, startDate: e.startDate, endDate: e.endDate, label: e.label }))
       .sort(byKey((e) => e.id)),
     preferences: snap.preferences
+      .filter((p): p is PreferenceRow & { score: number } => p.score !== null && cities.some((c) => c.id === p.destinationId))
       .map((p) => ({ travelerId: p.userId, cityId: p.destinationId, score: p.score as -2 | -1 | 0 | 1 | 2 }))
       .sort(byKey((p) => JSON.stringify([p.travelerId, p.cityId]))),
   };
 
-  // The engine plans exactly the accepted set. Destinations have no accepted/rejected status
-  // yet, so every trip destination counts as accepted and is required. Real accept/reject
-  // arrives with city-addition votes. mustInclude keeps only the user's real must-visit flags,
-  // so an accepted city can still be dropped but a must-visit one cannot.
+  // The engine plans exactly the accepted set. mustInclude keeps only the coordinator's real
+  // must-visit flags, so an accepted city can still be dropped but a must-visit one cannot.
   input.accepted = cities.map((c) => c.id);
+  const acceptedIds = new Set(input.accepted);
+  const boards = buildBoards(snap.preferences, acceptedIds);
+  if (boards.length > 0) input.preferenceBoards = boards;
   const mustVisit = snap.destinationConstraints
-    .filter((d) => d.mustInclude)
+    .filter((d) => d.mustInclude && acceptedIds.has(d.destinationId))
     .map((d) => d.destinationId)
     .sort();
   if (mustVisit.length > 0) input.mustInclude = mustVisit;
   const locked = snap.destinationConstraints
-    .filter((d) => d.lockPosition !== null)
+    .filter((d) => d.lockPosition !== null && acceptedIds.has(d.destinationId))
     .sort((a, b) => (a.lockPosition as number) - (b.lockPosition as number))
     .map((d) => d.destinationId);
   if (locked.length > 0) input.lockedOrder = locked;
-  if (constraints?.startDestinationId) input.startCity = constraints.startDestinationId;
-  if (constraints?.endDestinationId) input.endCity = constraints.endDestinationId;
+  if (constraints?.startDestinationId && acceptedIds.has(constraints.startDestinationId)) input.startCity = constraints.startDestinationId;
+  if (constraints?.endDestinationId && acceptedIds.has(constraints.endDestinationId)) input.endCity = constraints.endDestinationId;
 
   // Stored but not read by the engine yet: per-member availability and flexibility, the
   // approximate window and length, per-member home airports and the departure airport

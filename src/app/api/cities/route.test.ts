@@ -41,3 +41,16 @@ describe("GET /api/cities", () => {
     expect((await call(`?q=${"a".repeat(61)}`)).status).toBe(400);
   });
 });
+
+describe("GET /api/cities?country=", () => {
+  it("lists catalog cities inside one country only", async () => {
+    const res = await call("?country=JP");
+    const { results } = (await res.json()) as { results: { name: string; country: string }[] };
+    expect(results.length).toBeGreaterThan(5);
+    expect(results.every((r) => r.country === "Japan")).toBe(true);
+  });
+
+  it("rejects a malformed country code", async () => {
+    expect((await call("?country=japan")).status).toBe(400);
+  });
+});

@@ -1,25 +1,27 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { requireReadyUser } from "@/app/_lib/request";
-import { NewTripForm } from "./new-trip-form";
+import { SetupFlow } from "./setup-flow";
 
 export const metadata = { title: "New trip | Layover" };
 
 export default function NewTripPage() {
   return (
-    <main className="mx-auto w-full max-w-md px-4 py-10">
-      <Link href="/trips" className="text-sm text-zinc-600 underline dark:text-zinc-400">
-        All trips
-      </Link>
-      <h1 className="mt-4 text-2xl font-semibold tracking-tight">New trip</h1>
-      <Suspense fallback={<p className="mt-6 text-sm text-zinc-500">Loading...</p>}>
-        <Form />
+    <main className="page py-24">
+      <Suspense fallback={<p className="text-ink-muted">Loading...</p>}>
+        <Content />
       </Suspense>
     </main>
   );
 }
 
-async function Form() {
+async function Content() {
   await requireReadyUser("/trips/new");
-  return <NewTripForm />;
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Link href="/trips" className="text-ink-muted hover:text-ink">All trips</Link>
+      <h1 className="display mt-4" style={{ fontSize: "clamp(2.25rem, 5vw, 3.5rem)" }}>Plan a new trip</h1>
+      <SetupFlow />
+    </div>
+  );
 }

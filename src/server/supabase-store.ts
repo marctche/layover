@@ -4,8 +4,10 @@ import { createServerDb } from "@/db/server";
 import { isBudgetBand } from "@/domain/budget/bands";
 import { ServiceError } from "./errors";
 import type {
+  AnswerZone,
   AuthGateway,
   BudgetRow,
+  CountryRow,
   DestinationRow,
   InviteRow,
   AvailabilityRow,
@@ -18,9 +20,12 @@ import type {
   Role,
   ScenarioRow,
   Store,
+  SuggestionStatus,
   TripConstraintsRow,
   TripRow,
+  TripStage,
   TripSummary,
+  WorkspaceStore,
 } from "./store";
 
 // Database errors are translated to ServiceError codes. Raw messages are not passed on,
@@ -77,7 +82,9 @@ const toTrip = (r: Row): TripRow => ({
   status: r.status as string,
   groupTargetMinor: (r.group_target_minor as number | null) ?? null,
   baseCurrency: r.base_currency as string,
+  stage: (r.stage as TripStage | undefined) ?? "suggest_and_rate",
 });
+const TRIP_COLUMNS = "id, name, start_date, end_date, status, group_target_minor, base_currency, stage";
 
 const toInvite = (r: Row): InviteRow => ({
   id: r.id as string,
@@ -92,12 +99,24 @@ const toDestination = (r: Row): DestinationRow => ({
   suggestedBy: r.suggested_by as string,
   lat: (r.lat as number | null) ?? null,
   lng: (r.lng as number | null) ?? null,
+  countryCode: (r.country_code as string | null) ?? null,
+  status: r.status as SuggestionStatus,
 });
+const DESTINATION_COLUMNS = "id, name, suggested_by, lat, lng, country_code, status";
 
 const toPreference = (r: Row): PreferenceRow => ({
   destinationId: r.destination_id as string,
   userId: r.user_id as string,
-  score: r.score as number,
+  score: (r.score as number | null) ?? null,
+  zone: (r.zone as AnswerZone | null) ?? null,
+  rankOrder: (r.rank_order as number | null) ?? null,
+});
+const PREFERENCE_COLUMNS = "destination_id, user_id, score, zone, rank_order";
+
+const toCountry = (r: Row): CountryRow => ({
+  countryCode: r.country_code as string,
+  status: r.status as SuggestionStatus,
+  suggestedBy: r.suggested_by as string,
 });
 
 const toBudget = (r: Row): BudgetRow => ({
@@ -137,8 +156,10 @@ const toFixedEvent = (r: Row): FixedEventRow => ({
   label: r.label as string,
   startDate: r.start_date as string,
   endDate: r.end_date as string,
+  status: r.status as SuggestionStatus,
+  suggestedBy: (r.suggested_by as string | null) ?? null,
 });
-const FIXED_EVENT_COLUMNS = "id, destination_id, label, start_date, end_date";
+const FIXED_EVENT_COLUMNS = "id, destination_id, label, start_date, end_date, status, suggested_by";
 
 const toQuote = (r: Row): QuoteRow => ({
   id: r.id as string,
@@ -174,7 +195,7 @@ const toScenario = (r: Row): ScenarioRow => ({
 });
 const SCENARIO_COLUMNS = "id, engine_version, input_hash, ok, created_by, created_at, result";
 
-export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
+export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore & WorkspaceStore {
   return {
     async currentUserId() {
       // getUser asks the auth server to validate the token, unlike reading the cookie.
@@ -262,7 +283,7 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
       const row = optional(
         await db
           .from("trips")
-          .select("id, name, start_date, end_date, status, group_target_minor, base_currency")
+          .select(TRIP_COLUMNS)
           .eq("id", tripId)
           .maybeSingle(),
       );
@@ -290,14 +311,14 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
 
     async listDestinations(tripId) {
       const rows = mustList(
-        await db.from("destinations").select("id, name, suggested_by, lat, lng").eq("trip_id", tripId).order("created_at"),
+        await db.from("destinations").select(DESTINATION_COLUMNS).eq("trip_id", tripId).order("created_at"),
       );
       return rows.map(toDestination);
     },
 
     async listPreferences(tripId) {
       const rows = mustList(
-        await db.from("destination_preferences").select("destination_id, user_id, score").eq("trip_id", tripId),
+        await db.from("destination_preferences").select(PREFERENCE_COLUMNS).eq("trip_id", tripId),
       );
       return rows.map(toPreference);
     },
@@ -377,8 +398,10 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
             name: input.name,
             suggested_by: input.suggestedBy,
             ...(input.lat !== undefined && input.lng !== undefined ? { lat: input.lat, lng: input.lng } : {}),
+            ...(input.countryCode ? { country_code: input.countryCode } : {}),
+            ...(input.status ? { status: input.status } : {}),
           })
-          .select("id, name, suggested_by, lat, lng")
+          .select(DESTINATION_COLUMNS)
           .single(),
       );
       return toDestination(row);
@@ -405,7 +428,7 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
             },
             { onConflict: "destination_id,user_id" },
           )
-          .select("destination_id, user_id, score")
+          .select(PREFERENCE_COLUMNS)
           .single(),
       );
       return toPreference(row);
@@ -431,6 +454,111 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
           .single(),
       );
       return toBudget(row);
+    },
+
+    async acceptFixedEvent(tripId, eventId) {
+      const { data, error } = await db
+        .from("trip_fixed_events")
+        .update({ status: "accepted" })
+        .eq("trip_id", tripId)
+        .eq("id", eventId)
+        .select("id");
+      if (error) fail(error);
+      return (data?.length ?? 0) > 0;
+    },
+
+    async listCountries(tripId) {
+      return mustList(
+        await db
+          .from("trip_countries")
+          .select("country_code, status, suggested_by")
+          .eq("trip_id", tripId)
+          .order("created_at"),
+      ).map(toCountry);
+    },
+
+    async insertCountry(input) {
+      const row = must(
+        await db
+          .from("trip_countries")
+          .insert({
+            trip_id: input.tripId,
+            country_code: input.countryCode,
+            status: input.status,
+            suggested_by: input.suggestedBy,
+          })
+          .select("country_code, status, suggested_by")
+          .single(),
+      );
+      return toCountry(row);
+    },
+
+    async acceptCountry(tripId, countryCode) {
+      const { data, error } = await db
+        .from("trip_countries")
+        .update({ status: "accepted" })
+        .eq("trip_id", tripId)
+        .eq("country_code", countryCode)
+        .select("country_code");
+      if (error) fail(error);
+      return (data?.length ?? 0) > 0;
+    },
+
+    async deleteCountry(tripId, countryCode) {
+      const { data, error } = await db
+        .from("trip_countries")
+        .delete()
+        .eq("trip_id", tripId)
+        .eq("country_code", countryCode)
+        .select("country_code");
+      if (error) fail(error);
+      return (data?.length ?? 0) > 0;
+    },
+
+    async acceptDestination(tripId, destinationId) {
+      const { data, error } = await db
+        .from("destinations")
+        .update({ status: "accepted" })
+        .eq("trip_id", tripId)
+        .eq("id", destinationId)
+        .select("id");
+      if (error) fail(error);
+      return (data?.length ?? 0) > 0;
+    },
+
+    async upsertCityAnswer(input) {
+      const row = must(
+        await db
+          .from("destination_preferences")
+          .upsert(
+            {
+              trip_id: input.tripId,
+              destination_id: input.destinationId,
+              user_id: input.userId,
+              zone: input.zone,
+              rank_order: null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "destination_id,user_id" },
+          )
+          .select(PREFERENCE_COLUMNS)
+          .single(),
+      );
+      return toPreference(row);
+    },
+
+    async saveMyCityRanking(tripId, zones) {
+      const { error } = await db.rpc("save_my_city_ranking", {
+        p_trip_id: tripId,
+        p_zones: { love_it: zones.loveIt, sure: zones.sure, pass: zones.pass },
+      });
+      if (error) fail(error);
+    },
+
+    async setTripStage(tripId, stage) {
+      const { data, error } = await db.from("trips").update({ stage }).eq("id", tripId).select("id");
+      if (error) fail(error);
+      if (!data || data.length !== 1) throw new ServiceError("forbidden");
     },
 
     async getMemberBands(tripId) {
@@ -524,6 +652,8 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore {
             label: e.label,
             start_date: e.startDate,
             end_date: e.endDate,
+            ...(e.status ? { status: e.status } : {}),
+            ...(e.suggestedBy ? { suggested_by: e.suggestedBy } : {}),
           })
           .select(FIXED_EVENT_COLUMNS)
           .single(),
@@ -685,7 +815,7 @@ export function createAuthGateway(db: SupabaseClient): AuthGateway {
 }
 
 /** Store and auth gateway bound to the current request's session cookie. */
-export async function createRequestServices(): Promise<{ store: Store & PlanningStore; auth: AuthGateway }> {
+export async function createRequestServices(): Promise<{ store: Store & PlanningStore & WorkspaceStore; auth: AuthGateway }> {
   const db = await createServerDb();
   return { store: createSupabaseStore(db), auth: createAuthGateway(db) };
 }

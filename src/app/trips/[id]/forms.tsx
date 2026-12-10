@@ -2,99 +2,18 @@
 
 import { useActionState, useState } from "react";
 import { initialFormState, type FormState } from "@/app/_lib/form-state";
-import {
-  createInviteAction,
-  removeMemberAction,
-  revokeInviteAction,
-  setPreferenceAction,
-  suggestDestinationAction,
-} from "./actions";
+import { createInviteAction, removeMemberAction, revokeInviteAction } from "./actions";
 
-const inputClass =
-  "w-full rounded-md border border-zinc-300 bg-transparent px-3 py-2 text-base dark:border-zinc-700";
-const primaryButton =
-  "rounded-md bg-zinc-900 px-4 py-2 font-medium text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900";
-const linkButton = "text-sm text-zinc-600 underline disabled:opacity-50 dark:text-zinc-400";
+const inputClass = "field";
+const primaryButton = "btn btn-outline btn-sm";
+const linkButton = "btn btn-ghost btn-sm";
 
 function ErrorText({ state }: { state: FormState }) {
   return state.error ? (
-    <p role="alert" className="mt-1 text-sm text-red-600 dark:text-red-400">
+    <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
       {state.error}
     </p>
   ) : null;
-}
-
-export const SCORE_LABELS: Record<number, string> = {
-  [-2]: "Rather not",
-  [-1]: "Lean no",
-  0: "Neutral",
-  1: "Lean yes",
-  2: "Must go",
-};
-
-export function AddCityForm({ tripId }: { tripId: string }) {
-  const [state, action, pending] = useActionState<FormState, FormData>(suggestDestinationAction, initialFormState);
-  return (
-    <form action={action} className="mt-4">
-      <input type="hidden" name="tripId" value={tripId} />
-      <label htmlFor="city-name" className="block text-sm font-medium">
-        Add a city
-      </label>
-      <div className="mt-1 flex gap-2">
-        <input id="city-name" name="name" required maxLength={100} className={inputClass} />
-        <button type="submit" disabled={pending} className={primaryButton}>
-          Add
-        </button>
-      </div>
-      <ErrorText state={state} />
-    </form>
-  );
-}
-
-/** Five submit buttons in one form. The pressed one carries the score. */
-export function ScoreControl({
-  tripId,
-  destinationId,
-  destinationName,
-  current,
-}: {
-  tripId: string;
-  destinationId: string;
-  destinationName: string;
-  current: number | null;
-}) {
-  const [state, action, pending] = useActionState<FormState, FormData>(setPreferenceAction, initialFormState);
-  return (
-    <form action={action}>
-      <input type="hidden" name="tripId" value={tripId} />
-      <input type="hidden" name="destinationId" value={destinationId} />
-      <fieldset disabled={pending}>
-        <legend className="sr-only">Your score for {destinationName}</legend>
-        <div className="grid grid-cols-5 gap-1">
-          {[-2, -1, 0, 1, 2].map((score) => {
-            const selected = current === score;
-            return (
-              <button
-                key={score}
-                type="submit"
-                name="score"
-                value={score}
-                aria-pressed={selected}
-                className={`rounded-md border px-1 py-2 text-xs ${
-                  selected
-                    ? "border-zinc-900 bg-zinc-900 text-white dark:border-white dark:bg-white dark:text-zinc-900"
-                    : "border-zinc-300 dark:border-zinc-700"
-                }`}
-              >
-                {SCORE_LABELS[score]}
-              </button>
-            );
-          })}
-        </div>
-      </fieldset>
-      <ErrorText state={state} />
-    </form>
-  );
 }
 
 export function CreateInviteForm({ tripId }: { tripId: string }) {
@@ -120,7 +39,7 @@ export function CreateInviteForm({ tripId }: { tripId: string }) {
         <ErrorText state={state} />
       </form>
       {state.inviteLink ? (
-        <div className="mt-3 rounded-md border border-zinc-300 p-3 dark:border-zinc-700">
+        <div className="postcard mt-3 p-4">
           <label htmlFor="invite-link" className="block text-sm font-medium">
             New invite link
           </label>
@@ -131,7 +50,7 @@ export function CreateInviteForm({ tripId }: { tripId: string }) {
             </button>
             {copied ? <span role="status" className="text-sm">Copied.</span> : null}
           </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="mt-2 text-sm text-ink-muted">
             Copy it now. For safety only a hash is stored, so this link cannot be shown again.
           </p>
         </div>

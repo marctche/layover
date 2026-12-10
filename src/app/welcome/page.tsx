@@ -8,8 +8,8 @@ export const metadata = { title: "Welcome | Layover" };
 
 export default function WelcomePage({ searchParams }: PageProps<"/welcome">) {
   return (
-    <main className="mx-auto w-full max-w-sm px-4 py-16">
-      <h1 className="text-2xl font-semibold tracking-tight">Welcome to Layover</h1>
+    <main className="mx-auto w-full max-w-sm px-4 py-24">
+      <h1 className="headline">What should your friends call you?</h1>
       <div className="mt-8">
         <Suspense fallback={<p className="text-sm text-zinc-500">Loading...</p>}>
           <WelcomeContent searchParams={searchParams} />
