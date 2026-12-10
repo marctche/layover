@@ -114,7 +114,13 @@ export interface RoutePlan {
   metrics: RouteMetrics;
 }
 
-export type AlternativeLabel = "cheapest" | "most_wanted" | "least_travel" | "pareto_alternative";
+export type AlternativeLabel =
+  | "most_wanted"
+  | "within_budget"
+  | "more_balanced"
+  | "cheapest"
+  | "least_travel"
+  | "pareto_alternative";
 
 export interface RouteAlternative {
   labels: AlternativeLabel[];

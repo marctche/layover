@@ -1,6 +1,6 @@
 import { validateInput } from "./validate";
 import { searchRoutes } from "./route-search";
-import { bestFor, DEFAULT_MAX_ALTERNATIVES, paretoFront, pickAlternatives } from "./select";
+import { bestFor, DEFAULT_MAX_ALTERNATIVES, selectAlternatives } from "./select";
 import { withoutCity } from "./simulate";
 import type { DropOption, RouteOptionsResult } from "./types";
 import type { TripInput } from "../trip/types";
@@ -22,7 +22,7 @@ function computeDropOptions(input: TripInput): DropOption[] {
     .map((cityId): DropOption => {
       const removedMinNights = input.cities.find((c) => c.id === cityId)?.minNights ?? 0;
       const { routes } = searchRoutes(withoutCity(input, cityId), { removedMinNights });
-      return { cityId, feasibleCount: routes.length, cheapest: bestFor("cheapest", routes) };
+      return { cityId, feasibleCount: routes.length, cheapest: bestFor("cheapest", routes, input.travelers.length >= 3) };
     });
 }
 
@@ -45,12 +45,12 @@ export function generateRouteOptions(input: TripInput): RouteOptionsResult {
     };
   }
 
-  const front = paretoFront(routes);
+  const { alternatives, paretoCount } = selectAlternatives(input, routes, input.maxAlternatives ?? DEFAULT_MAX_ALTERNATIVES);
   return {
     ok: true,
-    alternatives: pickAlternatives(front, input.maxAlternatives ?? DEFAULT_MAX_ALTERNATIVES),
+    alternatives,
     feasibleCount: routes.length,
-    paretoCount: front.length,
+    paretoCount,
     rejections,
     stats,
   };
