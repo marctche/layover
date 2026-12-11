@@ -457,10 +457,12 @@ describe("timeouts", () => {
   it("records a timed-out flights call as missing with the timeout detail, and counts it", async () => {
     const h = harness();
     const real = h.deps.search;
-    let timedOut = 0;
+    let slow: string | null = null;
     h.deps.search = async (params) => {
-      if (params.engine === "google_flights" && timedOut === 0) {
-        timedOut++;
+      // The first flights search times out, and so does its one retry.
+      const key = JSON.stringify(params);
+      if (params.engine === "google_flights" && (slow === null || slow === key)) {
+        slow = key;
         h.calls.push(params);
         throw new SerpApiTimeoutError(10_000);
       }

@@ -143,7 +143,7 @@ describe("search limit", () => {
     const again = fakeSearch();
     const r = await run(jaws.slice(0, 1), { search: again.search, cache, maxSearches: 0 });
     expect(again.calls).toHaveLength(0);
-    expect(r.usable).toHaveLength(1);
+    expect(r.usable.filter((p) => p.kind === "open_jaw")).toHaveLength(1);
 
     // Only call 1 cached, 0 left for call 2: the search is reported as not run.
     const half = memoryCache();
@@ -192,11 +192,12 @@ describe("failures", () => {
   it("makes no call 2 when call 1 failed", async () => {
     const fake = fakeSearch({ override: () => JSON.stringify({ error: "Something went wrong" }) });
     const r = await run(jaws.slice(0, 1), { search: fake.search });
-    // One multi-city call and no call 2; the two one-way fallbacks (home out, home back) also fail.
+    // One multi-city call and no call 2; the two one-way fallbacks (home out, home back) also fail,
+    // and so do the two home legs the wider fallback tries for one more city.
     expect(fake.calls.filter((c) => c.type === "3")).toHaveLength(1);
-    expect(fake.calls).toHaveLength(3);
-    expect(r.paidCalls).toBe(3);
-    expect(r.missing.map((m) => m.reason)).toEqual(["provider_error", "provider_error", "provider_error"]);
+    expect(fake.calls).toHaveLength(5);
+    expect(r.paidCalls).toBe(5);
+    expect(r.missing.map((m) => m.reason)).toEqual(Array(5).fill("provider_error"));
     expect(r.usable).toHaveLength(0);
   });
 

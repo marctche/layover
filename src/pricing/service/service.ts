@@ -243,6 +243,7 @@ async function priceFlights(
     await deps.store.insertLiveQuotes(trip.tripId, result.usable.map((p) => toLiveQuote(p, trip.planner.home.id, trip.currency)));
     progress.flights.priced = result.usable.length;
     progress.flights.notRun = result.notRun.length;
+    if (result.notes.length > 0) progress.flightNotes = result.notes;
     if (result.notRun.length > 0) noteCap();
     progress.notRun.push(...result.notRun.map((n) => ({ id: n.id, kind: n.kind, reason: n.reason })));
     for (const m of [...result.missing, ...result.held.map((h) => ({ id: h.id, kind: h.kind, reason: "held" as const, detail: h.flags.map((f) => f.code).join(", ") }))]) {

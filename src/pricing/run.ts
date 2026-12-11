@@ -3,9 +3,10 @@
 import { haversineKm } from "@/domain/planner/geo";
 import type { LatLng } from "@/domain/planner/geo";
 import type { PlannedSearch, PlannerInput } from "@/domain/planner/types";
+import { bestTier } from "@/domain/planner/hubs";
 import { PROVIDER_CONCURRENCY, runBounded } from "./concurrency";
 import type { SearchCache } from "./serpapi/cache";
-import { ADULTS, CURRENCY, SerpApiError, SerpApiUnbilledError, buildSearchParams } from "./serpapi/client";
+import { ADULTS, CURRENCY, SerpApiError, SerpApiTimeoutError, SerpApiUnbilledError, buildSearchParams } from "./serpapi/client";
 import type { SearchParams } from "./serpapi/client";
 import { requestFromPlan, reviewPrices, toPricedFare, toPricedLeg, verifySearchResponse } from "./serpapi";
 import type { MissingReason, Priced, VerifiedOption, VerifiedSearch } from "./serpapi";
@@ -54,7 +55,14 @@ export interface RunResult {
   notRun: NotRun[];
   paidCalls: number;
   cachedCalls: number;
+  /** Plain lines on extra searches the run added (retries, wider home fallback) and why. */
+  notes: string[];
 }
+
+/** End pairs (first and last city) the engine needs priced to offer more than one route. */
+export const MIN_END_PAIRS = 2;
+/** Extra cities the wider home fallback may price. */
+export const MAX_WIDER_CITIES = 2;
 
 type Fetched = { ok: true; search: VerifiedSearch } | { ok: false; reason: MissingReason; detail: string };
 
@@ -77,7 +85,9 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     if (!c) throw new Error(`Search refers to unknown city "${id}"`);
     return c;
   };
-  const result: RunResult = { usable: [], held: [], warnings: [], missing: [], notRun: [], paidCalls: 0, cachedCalls: 0 };
+  const result: RunResult = { usable: [], held: [], warnings: [], missing: [], notRun: [], paidCalls: 0, cachedCalls: 0, notes: [] };
+  /** Search ids whose provider call timed out and has not since answered. */
+  const timedOut = new Set<string>();
   const priced: Priced[] = [];
   /** Paid calls promised to jobs that have started but not yet made them. Reserving first keeps the limit exact under concurrency. */
   let reserved = 0;
@@ -143,6 +153,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       } catch (err) {
         // Never reached the provider, or refused for auth: not billed, so it does not use up the limit.
         if (err instanceof SerpApiUnbilledError) result.paidCalls--;
+        if (err instanceof SerpApiTimeoutError) timedOut.add(search.id);
         const detail = err instanceof SerpApiError ? err.message : "unexpected error during search";
         return { ok: false, reason: "provider_error", detail, cached: false };
       }
@@ -170,51 +181,12 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
   const cacheGet = async (params: SearchParams) => (await deps.cache?.get(params)) ?? null;
   const limit = deps.concurrency ?? PROVIDER_CONCURRENCY;
 
-  /**
-   * Long haul fallback. A kept first/last pair whose open-jaw found nothing (or was held, or
-   * failed) is priced as two one-ways instead: home to the first city on the start date, the last
-   * city to home on the end date. Only the directions those pairs need, deduplicated. These run after
-   * every open-jaw, count toward the same limit, and an unaffordable one is reported as not run.
-   */
-  async function oneWayFallback(): Promise<void> {
-    const skipped = new Set(result.notRun.map((n) => n.id));
-    const pricedIds = new Set(priced.filter((p) => p.kind === "open_jaw").map((p) => p.id));
-    const failed = plan.filter((s) => s.kind === "open_jaw" && s.purpose === "long_haul" && !skipped.has(s.id) && !pricedIds.has(s.id));
-    if (failed.length === 0) return;
-    const out = new Map<string, PlannedSearch>();
-    const back = new Map<string, PlannedSearch>();
-    for (const jaw of failed) {
-      const outLeg = jaw.legs[0];
-      const backLeg = jaw.legs[1];
-      if (!outLeg || !backLeg) continue;
-      if (!out.has(jaw.fromPlace)) {
-        out.set(jaw.fromPlace, {
-          id: `ow:${input.home.id}>${jaw.fromPlace}`,
-          kind: "one_way",
-          legs: [outLeg],
-          purpose: "long_haul",
-          fromPlace: input.home.id,
-          toPlace: jaw.fromPlace,
-          priority: 0,
-          billableCost: 1,
-          reason: `one-way fallback: no open-jaw fare into ${jaw.fromPlace}`,
-        });
-      }
-      if (!back.has(jaw.toPlace)) {
-        back.set(jaw.toPlace, {
-          id: `ow:${jaw.toPlace}>${input.home.id}`,
-          kind: "one_way",
-          legs: [backLeg],
-          purpose: "long_haul",
-          fromPlace: jaw.toPlace,
-          toPlace: input.home.id,
-          priority: 0,
-          billableCost: 1,
-          reason: `one-way fallback: no open-jaw fare out of ${jaw.toPlace}`,
-        });
-      }
-    }
-    const extra = [...out.values(), ...back.values()];
+  /** Home legs and fallbacks that are long-haul searches; only these are retried after a timeout. */
+  const longHaul = new Map<string, PlannedSearch>(plan.filter((s) => s.purpose !== "intercity").map((s) => [s.id, s]));
+
+  /** Prices a list of one-way searches side by side, merging in list order. Each counts toward the limit. */
+  async function runOneWays(extra: PlannedSearch[]): Promise<void> {
+    if (extra.length === 0) return;
     const outs = extra.map(emptyOut);
     const stoppedAt = await runBounded(
       extra,
@@ -243,6 +215,113 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     );
     if (stoppedAt >= 0) stopFrom(outs[stoppedAt] as Out, extra, stoppedAt, 1);
     merge(outs);
+  }
+
+  const homeOneWay = (from: string, to: string, leg: PlannedSearch["legs"][number], reason: string): PlannedSearch => ({
+    id: `ow:${from}>${to}`,
+    kind: "one_way",
+    legs: [leg],
+    purpose: "long_haul",
+    fromPlace: from,
+    toPlace: to,
+    priority: 0,
+    billableCost: 1,
+    reason,
+  });
+
+  /**
+   * Long haul fallback. A kept first/last pair whose open-jaw found nothing (or was held, or
+   * failed) is priced as two one-ways instead: home to the first city on the start date, the last
+   * city to home on the end date. Only the directions those pairs need, deduplicated. These run after
+   * every open-jaw, count toward the same limit, and an unaffordable one is reported as not run.
+   */
+  async function oneWayFallback(): Promise<void> {
+    const skipped = new Set(result.notRun.map((n) => n.id));
+    const pricedIds = new Set(priced.filter((p) => p.kind === "open_jaw").map((p) => p.id));
+    const failed = plan.filter((s) => s.kind === "open_jaw" && s.purpose === "long_haul" && !skipped.has(s.id) && !pricedIds.has(s.id));
+    if (failed.length === 0) return;
+    const out = new Map<string, PlannedSearch>();
+    const back = new Map<string, PlannedSearch>();
+    for (const jaw of failed) {
+      const outLeg = jaw.legs[0];
+      const backLeg = jaw.legs[1];
+      if (!outLeg || !backLeg) continue;
+      if (!out.has(jaw.fromPlace)) out.set(jaw.fromPlace, homeOneWay(input.home.id, jaw.fromPlace, outLeg, `one-way fallback: no open-jaw fare into ${jaw.fromPlace}`));
+      if (!back.has(jaw.toPlace)) back.set(jaw.toPlace, homeOneWay(jaw.toPlace, input.home.id, backLeg, `one-way fallback: no open-jaw fare out of ${jaw.toPlace}`));
+    }
+    const extra = [...out.values(), ...back.values()];
+    for (const s of extra) longHaul.set(s.id, s);
+    await runOneWays(extra);
+  }
+
+  /**
+   * Retries each long-haul search that timed out, once. A timeout is usually the provider being slow
+   * for that route, so a second try often answers. Intercity searches, no-result answers and other
+   * errors are not retried here. Counts toward the limit.
+   */
+  async function retryTimedOut(): Promise<void> {
+    const ids = [...timedOut].filter((id) => longHaul.has(id));
+    if (ids.length === 0) return;
+    const jaws = ids.map((id) => longHaul.get(id) as PlannedSearch).filter((s) => s.kind === "open_jaw");
+    const ones = ids.map((id) => longHaul.get(id) as PlannedSearch).filter((s) => s.kind === "one_way");
+    for (const id of ids) timedOut.delete(id);
+    const drop = new Set(ids);
+    result.missing = result.missing.filter((m) => !drop.has(m.id));
+    for (const s of [...jaws, ...ones]) result.notes.push(`${s.id} timed out and was tried once more`);
+    await runItems(jaws);
+    await runOneWays(ones);
+  }
+
+  /** Distinct (first, last) pairs the priced fares and home one-ways can serve, within the start and end city rules. */
+  const endPairs = (): Set<string> => {
+    const pairs = new Set<string>();
+    const allowed = (first: string, last: string) => (!input.startCity || first === input.startCity) && (!input.endCity || last === input.endCity);
+    const outs = new Set<string>();
+    const backs = new Set<string>();
+    for (const p of priced) {
+      if (p.kind === "open_jaw") {
+        if (allowed(p.fare.outboundTo, p.fare.returnFrom)) pairs.add(`${p.fare.outboundTo}>${p.fare.returnFrom}`);
+      } else if (p.leg.from === input.home.id) outs.add(p.leg.to);
+      else if (p.leg.to === input.home.id) backs.add(p.leg.from);
+    }
+    for (const first of outs) for (const last of backs) if (first !== last && allowed(first, last)) pairs.add(`${first}>${last}`);
+    return pairs;
+  };
+
+  /**
+   * Wider home fallback. When fewer than MIN_END_PAIRS end pairs are priced even after the retry, the
+   * home legs of the next-best end cities (by hub tier) are priced as one-ways: home to the city on the
+   * start date and the city to home on the end date, for at most MAX_WIDER_CITIES cities and stopping as
+   * soon as enough pairs are priced. Cities whose home legs were already tried are skipped.
+   */
+  async function widerHomeFallback(): Promise<void> {
+    // Only a plan that looked for long-haul flights needs end pairs, and a run stopped by the limit has nothing to spare.
+    if (![...longHaul.values()].some((s) => s.purpose === "long_haul") || result.notRun.length > 0) return;
+    if (input.cities.length < 2 || endPairs().size >= MIN_END_PAIRS) return;
+    const handled = () => new Set([...priced.map((p) => p.id), ...result.missing.map((m) => m.id), ...result.notRun.map((n) => n.id)]);
+    const candidates = [...input.cities].sort((a, b) => bestTier(a.airports) - bestTier(b.airports) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    let tried = 0;
+    for (const city of candidates) {
+      if (tried >= MAX_WIDER_CITIES || endPairs().size >= MIN_END_PAIRS) break;
+      const done = handled();
+      const reason = `wider home fallback: fewer than ${MIN_END_PAIRS} end pairs priced, so pricing flights to and from ${city.id} (hub tier ${bestTier(city.airports)})`;
+      const extra: PlannedSearch[] = [];
+      const outId = `ow:${input.home.id}>${city.id}`;
+      const backId = `ow:${city.id}>${input.home.id}`;
+      if ((!input.startCity || input.startCity === city.id) && !done.has(outId)) {
+        extra.push(homeOneWay(input.home.id, city.id, { from: [...input.home.airports], to: [...city.airports], date: input.startDate }, reason));
+      }
+      if ((!input.endCity || input.endCity === city.id) && !done.has(backId)) {
+        extra.push(homeOneWay(city.id, input.home.id, { from: [...city.airports], to: [...input.home.airports], date: input.endDate }, reason));
+      }
+      if (extra.length === 0) continue;
+      tried++;
+      for (const s of extra) {
+        longHaul.set(s.id, s);
+        result.notes.push(`${s.id}: ${s.reason}`);
+      }
+      await runOneWays(extra);
+    }
   }
 
   /** One plan item: a one-way search, or an open-jaw (outbound call, then the return call that needs its departure_token). */
@@ -294,30 +373,36 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     else miss(o, search, r.reason, r.detail);
   }
 
-  // Independent searches run side by side. A return leg still waits for its own departure_token inside runItem.
-  const outs = plan.map(emptyOut);
-  const stoppedAt = await runBounded(
-    plan,
-    limit,
-    (search) => cacheGet(buildSearchParams({ kind: search.kind === "open_jaw" ? "multi_city" : "one_way", legs: search.legs, currency })),
-    (firstHit, search, index) => {
-      // An open-jaw holds both calls up front; a cached outbound only needs the return call, taken later if it is not cached too.
-      const lease = reserve(firstHit ? 0 : search.kind === "open_jaw" ? OPEN_JAW_CALLS : 1);
-      if (!lease) return null;
-      const firstParams = buildSearchParams({ kind: search.kind === "open_jaw" ? "multi_city" : "one_way", legs: search.legs, currency });
-      return async () => {
-        try {
-          await runItem(search, outs[index] as Out, lease, firstHit, firstParams);
-        } finally {
-          giveBack(lease);
-        }
-      };
-    },
-  );
-  if (stoppedAt >= 0) stopFrom(outs[stoppedAt] as Out, plan, stoppedAt, plan[stoppedAt]?.kind === "open_jaw" ? OPEN_JAW_CALLS : 1);
-  merge(outs);
+  /** Runs plan items side by side. A return leg still waits for its own departure_token inside runItem. */
+  async function runItems(items: PlannedSearch[]): Promise<void> {
+    if (items.length === 0) return;
+    const outs = items.map(emptyOut);
+    const stoppedAt = await runBounded(
+      items,
+      limit,
+      (search) => cacheGet(buildSearchParams({ kind: search.kind === "open_jaw" ? "multi_city" : "one_way", legs: search.legs, currency })),
+      (firstHit, search, index) => {
+        // An open-jaw holds both calls up front; a cached outbound only needs the return call, taken later if it is not cached too.
+        const lease = reserve(firstHit ? 0 : search.kind === "open_jaw" ? OPEN_JAW_CALLS : 1);
+        if (!lease) return null;
+        const firstParams = buildSearchParams({ kind: search.kind === "open_jaw" ? "multi_city" : "one_way", legs: search.legs, currency });
+        return async () => {
+          try {
+            await runItem(search, outs[index] as Out, lease, firstHit, firstParams);
+          } finally {
+            giveBack(lease);
+          }
+        };
+      },
+    );
+    if (stoppedAt >= 0) stopFrom(outs[stoppedAt] as Out, items, stoppedAt, items[stoppedAt]?.kind === "open_jaw" ? OPEN_JAW_CALLS : 1);
+    merge(outs);
+  }
+  await runItems(plan);
 
   await oneWayFallback();
+  await retryTimedOut();
+  await widerHomeFallback();
 
   // Home one-ways are transatlantic fares; compared per km with intercity hops they skew the benchmark
   // both ways, so each group is reviewed against its own kind.
