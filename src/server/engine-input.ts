@@ -58,6 +58,16 @@ export interface CityCostGap {
   category: CostCategory;
 }
 
+/** Which stored row fed a city's cost, for source labels and conversion notes on the pages. */
+export interface CityCostPick {
+  cityId: string;
+  category: CostCategory;
+  source: CityCostRow["source"];
+  fxRate: number | null;
+  fxDate: string | null;
+  stale: boolean;
+}
+
 export type EngineInputResult =
   | {
       ok: true;
@@ -67,6 +77,8 @@ export type EngineInputResult =
       missingCityCosts: CityCostGap[];
       /** Costs that are used but past their expiry. */
       staleCityCosts: CityCostGap[];
+      /** The row picked for every city and category that has one. */
+      cityCostPicks: CityCostPick[];
     }
   | { ok: false; issues: EngineInputIssue[] };
 
@@ -248,12 +260,18 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
   const missingCityCosts: CityCostGap[] = [];
   const staleCityCosts: CityCostGap[] = [];
   const cityCosts: CityCosts[] = [];
+  const cityCostPicks: CityCostPick[] = [];
   for (const c of cities) {
     const picked = {} as Record<CostCategory, CityCostRow | null>;
     for (const category of ["lodging", "daily_spend"] as const) {
       picked[category] = pickCost(snap.cityCosts.filter((r) => r.destinationId === c.id && r.category === category), viewerId, currency);
       if (!picked[category]) missingCityCosts.push({ cityId: c.id, category });
       else if (picked[category]!.expiresAt !== null && Date.parse(picked[category]!.expiresAt!) <= now.getTime()) staleCityCosts.push({ cityId: c.id, category });
+      const row = picked[category];
+      if (row) {
+        const stale = row.expiresAt !== null && Date.parse(row.expiresAt) <= now.getTime();
+        cityCostPicks.push({ cityId: c.id, category, source: row.source, fxRate: row.fxRate, fxDate: row.fxDate, stale });
+      }
     }
     if (!picked.lodging || !picked.daily_spend) continue;
     const lodging = costQuote(picked.lodging, snap.members.length, currency);
@@ -308,7 +326,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
   // approximate window and length, per-member home airports and the departure airport
   // label, and budget flexibility (budgets themselves are never loaded, see EngineSnapshot).
   excludedQuotes.sort(byKey((e) => e.quoteId));
-  return { ok: true, input, excludedQuotes, missingCityCosts, staleCityCosts };
+  return { ok: true, input, excludedQuotes, missingCityCosts, staleCityCosts, cityCostPicks };
 }
 
 /** Recursively sorts object keys so equal inputs always serialise identically. */

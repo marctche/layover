@@ -233,6 +233,160 @@
     });
   }
 
+  /* ---------- live trip: routes from the engine on the saved prices ---------- */
+  var LR = g.TRIP && g.TRIP.isLive && g.LAYOVER_LIVE && g.LAYOVER_LIVE.routes;
+
+  function liveNotes(r) {
+    var out = [];
+    if (r.stale) out.push(r.stale);
+    r.fx.forEach(function (f) { out.push(f); });
+    return out.map(function (n) { return '<p class="route-note">' + LChrome.esc(n) + '</p>'; }).join('');
+  }
+
+  function liveLegsHTML(r) {
+    if (!r.legs.length) return '';
+    return '<ul class="route-legs-list" aria-label="Legs of route ' + r.n + '">' + r.legs.map(function (l, i) {
+      var a = g.TRIP.city(l.from), b = g.TRIP.city(l.to);
+      return '<li class="route-leg-row" data-leg="' + r.n + '-' + i + '"><span>' + LChrome.esc(a ? a.name : l.from) + ' to ' + LChrome.esc(b ? b.name : l.to) + ', ' + LChrome.esc(l.duration) + '</span>' +
+        '<span class="badge ' + (l.estimated ? 'badge--outline' : 'badge--secondary') + '">' + LChrome.esc(l.estimated ? 'Estimate' : l.source) + '</span>' +
+        '<button type="button" class="btn btn--ghost btn--xs" data-add-price="' + r.n + '-' + i + '">Add price</button></li>';
+    }).join('') + '</ul>';
+  }
+
+  function livePartsHTML(r) {
+    return '<details class="route-parts"><summary>What is in this number</summary><dl class="route-facts">' + r.parts.map(function (p) {
+      return '<div class="route-facts__row"><dt class="route-facts__k">' + LChrome.esc(p.label) + '</dt><dd class="route-facts__v">' + LChrome.esc(p.text) +
+        (p.source ? ' <span class="route-src">' + LChrome.esc(p.source) + '</span>' : '') + '</dd></div>';
+    }).join('') + '</dl></details>';
+  }
+
+  function liveCardsHTML() {
+    return LR.routes.map(function (r) {
+      var seqHTML = r.stops.map(function (s, idx) {
+        var next = r.legs[idx];
+        var dur = next ? '<span class="rt-dur" aria-hidden="true">' + LChrome.esc(next.duration) + '</span>' : '';
+        return '<li class="rt-stop' + (next ? ' has-next' : '') + '">' + dur + '<span class="rt-dot" aria-hidden="true"></span>' +
+          '<span class="code">' + LChrome.esc(s.code) + '</span><span class="rt-nights">' + s.nights + (s.nights === 1 ? ' night' : ' nights') + '</span></li>';
+      }).join('');
+      var budget = r.budget ? '<div class="route-budget" role="note">' + LChrome.icon('eyeOff') + '<div><span class="route-budget__tag">Private to you</span><span>' + LChrome.esc(r.budget.text) + '</span></div></div>' : '';
+      return '<li class="route-card" data-route-card="' + r.n + '">' +
+        '<div class="route-card__top"><span class="route-card__num">Route ' + r.n + '</span><span class="badge ' + r.badgeClass + '">' + LChrome.esc(r.badge) + '</span></div>' +
+        '<ol class="rt" style="--n:' + r.stops.length + '" aria-label="Route ' + r.n + ' stops in order">' + seqHTML + '</ol>' +
+        '<div class="route-map" id="route-map-' + r.n + '" data-label="Schematic route map for Route ' + r.n + '"></div>' +
+        '<dl class="route-facts">' +
+          '<div class="route-facts__row"><dt class="route-facts__k">Dates</dt><dd class="route-facts__v">' + LChrome.esc(r.dates) + ', ' + r.nights + ' nights</dd></div>' +
+          '<div class="route-facts__row"><dt class="route-facts__k">Cost</dt><dd class="route-facts__v">' + LChrome.esc(r.price) + '</dd></div>' +
+          '<div class="route-facts__row"><dt class="route-facts__k">In transit</dt><dd class="route-facts__v">' + LChrome.esc(r.travel) + '</dd></div>' +
+          (r.topCities ? '<div class="route-facts__row"><dt class="route-facts__k">Your top cities</dt><dd class="route-facts__v">' + LChrome.esc(r.topCities) + '</dd></div>' : '') +
+        '</dl>' + livePartsHTML(r) + liveNotes(r) + budget + liveLegsHTML(r) +
+        '<div class="route-card__actions"><a class="btn btn--outline btn--sm" href="' + g.LURL('lab', 'lab.html?route=') + r.n + '">Try changes</a></div>' +
+      '</li>';
+    }).join('');
+  }
+
+  function liveEmptyHTML() {
+    var gaps = LR.gaps.map(function (x) { return '<li>' + LChrome.esc(x.text) + '. <a href="' + LChrome.esc(x.href) + '">Add a price</a></li>'; }).join('');
+    var details = LR.details.map(function (d) { return '<li>' + LChrome.esc(d) + '</li>'; }).join('');
+    var still = LR.stillPricing.length ? '<p class="route-note">Still pricing: ' + LChrome.esc(LR.stillPricing.join(', ')) + '</p>' : '';
+    return '<li class="route-card route-empty"><p>' + LChrome.esc(LR.message || '') + '</p>' + (gaps ? '<ul>' + gaps + '</ul>' : '') + (details ? '<ul>' + details + '</ul>' : '') + still + '</li>';
+  }
+
+  function livePost(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'That price could not be saved.'); return j; }); });
+  }
+
+  function bindLive() {
+    var grid = $('#routes-grid');
+    grid.addEventListener('click', function (e) {
+      var add = e.target.closest('[data-add-price]');
+      if (add) {
+        var row = add.closest('.route-leg-row');
+        if ($('form', row)) return;
+        var form = doc.createElement('form');
+        form.className = 'route-price-form';
+        form.innerHTML = '<label class="sr" for="p-' + add.getAttribute('data-add-price') + '">Price per person in ' + LChrome.esc(LR.currency) + '</label>' +
+          '<input id="p-' + add.getAttribute('data-add-price') + '" type="text" inputmode="decimal" maxlength="12" placeholder="Price in ' + LChrome.esc(LR.currency) + '" required> ' +
+          '<button class="btn btn--outline btn--xs" type="submit">Save</button> <button class="btn btn--ghost btn--xs" type="button" data-cancel-price>Cancel</button>';
+        row.appendChild(form);
+        $('input', form).focus();
+        return;
+      }
+      if (e.target.closest('[data-cancel-price]')) { var f = e.target.closest('form'); if (f) f.remove(); }
+    });
+    grid.addEventListener('submit', function (e) {
+      var form = e.target.closest('.route-price-form');
+      if (!form) return;
+      e.preventDefault();
+      var key = form.closest('.route-leg-row').getAttribute('data-leg').split('-');
+      var leg = LR.routes[Number(key[0]) - 1].legs[Number(key[1])];
+      var btn = $('button[type="submit"]', form); btn.disabled = true;
+      livePost('/api/v11/trips/' + encodeURIComponent(g.TRIP.live.tripId) + '/prices', {
+        target: 'leg', mode: leg.mode, fromDestinationId: leg.fromId, toDestinationId: leg.toId, durationMinutes: leg.minutes, amount: $('input', form).value.trim()
+      }).then(function () { location.reload(); })
+        .catch(function (err) { btn.disabled = false; LChrome.toast(err.message, 'info'); });
+    });
+  }
+
+  function mountLiveMaps() {
+    var all = [];
+    LR.routes.forEach(function (r) { r.stops.forEach(function (s) { if (all.indexOf(s.code) < 0 && g.TRIP.cities[s.code]) all.push(s.code); }); });
+    LR.routes.forEach(function (r) {
+      var host = $('#route-map-' + r.n);
+      if (!host || !g.LMap || !all.length) return;
+      LMap.mount(host, function (m) {
+        m.fit(all, { t: 24, r: 36, b: 24, l: 36 });
+        var root = m.el('g', { 'class': 'map' }, m.svg);
+        m.el('path', { d: m.graticule(10), 'class': 'grat' }, root);
+        var dotsG = m.el('g', null, root);
+        m.dots(6, 3).forEach(function (pt) { m.el('circle', { cx: pt[0], cy: pt[1], r: 1, 'class': 'd0' }, dotsG); });
+        m.el('path', { d: m.coast(), 'class': 'coast' }, root);
+        m.el('path', { d: m.borders(), 'class': 'bdr' }, root);
+        var legsG = m.el('g', null, root);
+        for (var i = 0; i < r.stops.length - 1; i++) {
+          var a = m.pos(r.stops[i].code), b = m.pos(r.stops[i + 1].code);
+          var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+          if (len > 14) m.el('line', { x1: (a.x + dx / len * 4).toFixed(1), y1: (a.y + dy / len * 4).toFixed(1), x2: (b.x - dx / len * 4).toFixed(1), y2: (b.y - dy / len * 4).toFixed(1), 'class': 'route-leg' }, legsG);
+        }
+        var stopsG = m.el('g', null, root);
+        r.stops.forEach(function (s) {
+          var p = m.pos(s.code);
+          m.el('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 4, 'class': 'pt' }, stopsG);
+          var txt = m.el('text', { x: (p.x + 9).toFixed(1), y: (p.y + 4).toFixed(1), 'text-anchor': 'start', 'class': 'route-code halo' }, stopsG);
+          txt.textContent = s.code;
+        });
+      });
+    });
+  }
+
+  function initLive() {
+    var T = g.TRIP;
+    var sub = $('.routes-head__sub');
+    if (sub && T.startISO) sub.innerHTML = '<time datetime="' + T.startISO + '">' + LChrome.esc(T.start) + '</time> to <time datetime="' + T.endISO + '">' + LChrome.esc(T.end + ', ' + T.year) + '</time>';
+    var step = $('.stage__step'); if (step) step.textContent = 'Step 3 of 4';
+    var copy = $('.tradeoff__copy');
+    var tr = $('.tradeoff');
+    var ready = LR.state === 'ready';
+    if (tr) {
+      if (ready) {
+        copy.textContent = LR.routes.map(function (r) { return 'Route ' + r.n + '. ' + r.summary.join(' '); }).join(' ');
+        var meta = doc.createElement('p'); meta.className = 'route-note';
+        meta.textContent = [LR.oldest, LR.lodgingIncluded ? null : 'Lodging and daily spend are placeholders.', LR.stillPricing.length ? 'Still pricing: ' + LR.stillPricing.join(', ') : null].filter(Boolean).join('. ');
+        if (meta.textContent) tr.appendChild(meta);
+      } else tr.hidden = true;
+    }
+    var grid = $('#routes-grid');
+    grid.innerHTML = ready ? liveCardsHTML() : liveEmptyHTML();
+    /* picking and voting arrive with approval, so the demo vote bar and Pick buttons are not shown */
+    var vb = $('#vote-bar'); if (vb) vb.remove();
+    var tag = $('#demo-tag'); if (tag && tag.parentNode && tag.parentNode.parentNode) tag.parentNode.parentNode.remove();
+    var foot = $('.foot__demo'); if (foot) foot.remove();
+    LChrome.initChrome();
+    if (ready) { mountLiveMaps(); bindLive(); }
+  }
+
+  if (LR) { initLive(); return; }
+
   LChrome.initChrome();
   renderCards();
   mountMaps();

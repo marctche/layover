@@ -13,7 +13,7 @@ import type { RouteOptionsResult } from "@/domain/engine/types";
 import type { Money } from "@/domain/money/money";
 import type { PriceSource, TripInput } from "@/domain/trip/types";
 import { requireMember, requireUser } from "./access";
-import { ENGINE_VERSION, buildEngineInput, hashEngineInput, type EngineInputIssue } from "./engine-input";
+import { ENGINE_VERSION, HOME_ID, buildEngineInput, hashEngineInput, type CityCostPick, type EngineInputIssue } from "./engine-input";
 import { ServiceError } from "./errors";
 import { labAskInput, parseInput, tripScopedInput } from "./schemas";
 import { loadEngineSnapshot } from "./scenarios";
@@ -49,6 +49,24 @@ export interface CostView {
   intercity: number;
   lodging: number;
   daily: number;
+  /** The total at the low and high price tiers of lodging and daily spend. Equal to `total` when only one tier is known. */
+  range: { low: number; high: number };
+  lodgingRange: { low: number; high: number };
+  dailyRange: { low: number; high: number };
+}
+
+/** Where each part of the cost came from. A part with no entry has no price behind it. */
+export interface PartSources {
+  international: PriceSource[];
+  intercity: PriceSource[];
+  lodging: PriceSource[];
+  daily: PriceSource[];
+}
+
+/** A conversion applied to a stored price: the rate and the day it was read. */
+export interface FxNote {
+  rate: number;
+  date: string;
 }
 
 export interface RouteView {
@@ -62,6 +80,11 @@ export interface RouteView {
   travelMinutes: number;
   cost: CostView;
   sources: PriceSource[];
+  partSources: PartSources;
+  /** Conversions behind this route's lodging and daily spend, one per distinct rate and date. */
+  fx: FxNote[];
+  /** Cities on this route whose lodging or daily spend is past its expiry. */
+  staleCities: string[];
   /** The viewer's own fit against their own ceiling. Null when they have not set one. */
   budget: { overBudget: boolean; headroomMinor: number } | null;
   /** How many of the viewer's own Love it cities the route includes. Null when they have none. */
@@ -79,6 +102,11 @@ export type RoutesAvailability =
   | { state: "waiting"; waitingOn: string[] }
   | { state: "setup"; issues: string[] }
   | { state: "no_prices" }
+  | {
+      /** Some city has no stored lodging or daily spend price at all. Routes wait rather than show a zero. */
+      state: "missing_prices";
+      gaps: { cityId: string; name: string; categories: ("lodging" | "daily_spend")[] }[];
+    }
   | {
       state: "none";
       message: string;
@@ -145,6 +173,8 @@ interface Loaded {
   ceiling: Money | null;
   /** Zero lodging and daily rows are placeholders, not prices, so they are not listed as a source. */
   hideSyntheticSource: boolean;
+  /** The stored row behind each city price the engine used. */
+  picks: CityCostPick[];
   hasBudget: boolean;
   oldestQuoteAt: string | null;
   nameOf: (cityId: string) => string;
@@ -168,6 +198,13 @@ async function loadForViewer(store: Services, tripId: string, viewerId: string, 
   const [snapshot, budget] = await Promise.all([loadEngineSnapshot(store, tripId), store.getBudget(tripId, viewerId)]);
   const grouped = buildEngineInput(snapshot, now);
   if (!grouped.ok) return { ok: false, availability: { state: "setup", issues: grouped.issues.map(issueText) } };
+  if (grouped.missingCityCosts.length > 0) {
+    const names = new Map(snapshot.destinations.map((d) => [d.id, d.name.split(",")[0] ?? d.name]));
+    const by = new Map<string, ("lodging" | "daily_spend")[]>();
+    for (const g of grouped.missingCityCosts) by.set(g.cityId, [...(by.get(g.cityId) ?? []), g.category]);
+    const gaps = [...by.entries()].map(([cityId, categories]) => ({ cityId, name: names.get(cityId) ?? cityId, categories }));
+    return { ok: false, availability: { state: "missing_prices", gaps } };
+  }
   // The viewer's own `mine` prices count for them only. When none apply the input is the group's.
   const own = buildEngineInput(snapshot, now, viewerId);
   if (!own.ok) return { ok: false, availability: { state: "setup", issues: own.issues.map(issueText) } };
@@ -196,7 +233,7 @@ async function loadForViewer(store: Services, tripId: string, viewerId: string, 
   const fetched = live.filter((q) => q.source === "live" && q.fetchedAt).map((q) => q.fetchedAt as string).sort();
   const hasSyntheticQuote = live.some((q) => q.source === "synthetic");
   const lodgingEntered = input.cityCosts.some((c) => c.lodgingPerPersonPerNight.source !== "synthetic");
-  return { ok: true, loaded: { input, engineInput, sharedHash, ceiling, hideSyntheticSource: !lodgingEntered && !hasSyntheticQuote, hasBudget, oldestQuoteAt: fetched[0] ?? null, nameOf, countryOf, loveIt } };
+  return { ok: true, loaded: { input, engineInput, sharedHash, ceiling, hideSyntheticSource: !lodgingEntered && !hasSyntheticQuote, picks: own.cityCostPicks, hasBudget, oldestQuoteAt: fetched[0] ?? null, nameOf, countryOf, loveIt } };
 }
 
 function issueText(issue: EngineInputIssue): string {
@@ -211,6 +248,31 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
   const flagged = new Set((route.legFlags ?? []).filter((f) => f.flag === "long_travel_day").map((f) => `${f.from}\u0000${f.to}`));
   const estimated = new Set(route.metrics.estimatedLegs.map((e) => `${e.from}\u0000${e.to}`));
   const cur = mine.total.currency;
+  const tier = (kind: "lodgingRange" | "dailySpendRange", mid: "lodgingPerPersonPerNight" | "dailySpendPerPerson") => {
+    let low = 0;
+    let high = 0;
+    for (const s of route.stops) {
+      const c = l.input.cityCosts.find((x) => x.cityId === s.cityId);
+      const midMinor = c?.[mid].price.amountMinor ?? 0;
+      low += (c?.[kind]?.low.amountMinor ?? midMinor) * s.nights;
+      high += (c?.[kind]?.high.amountMinor ?? midMinor) * s.nights;
+    }
+    return { low, high };
+  };
+  const lodgingRange = tier("lodgingRange", "lodgingPerPersonPerNight");
+  const dailyRange = tier("dailySpendRange", "dailySpendPerPerson");
+  const total = mine.total.amountMinor;
+  const stopIds = new Set(route.stops.map((s) => s.cityId));
+  const picked = (category: CityCostPick["category"]) => l.picks.filter((p) => p.category === category && stopIds.has(p.cityId));
+  const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+  const fxSeen = new Map<string, FxNote>();
+  for (const p of l.picks.filter((x) => stopIds.has(x.cityId))) if (p.fxRate !== null && p.fxDate !== null) fxSeen.set(`${p.fxRate}|${p.fxDate}`, { rate: p.fxRate, date: p.fxDate });
+  const first = route.stops[0]?.cityId;
+  const last = route.stops[route.stops.length - 1]?.cityId;
+  const intlSources: PriceSource[] =
+    mine.internationalTicket === "fare"
+      ? (l.input.longHaulFares ?? []).filter((f) => f.outboundTo === first && f.returnFrom === last).map((f) => f.pricePerPerson.source)
+      : l.input.legs.filter((g) => (g.from === HOME_ID && g.to === first) || (g.from === last && g.to === HOME_ID)).map((g) => g.pricePerPerson.source);
   return {
     id: route.id,
     labels,
@@ -242,7 +304,21 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
       intercity: mine.intercity.amountMinor,
       lodging: mine.lodging.amountMinor,
       daily: mine.daily.amountMinor,
+      range: {
+        low: total - (mine.lodging.amountMinor - lodgingRange.low) - (mine.daily.amountMinor - dailyRange.low),
+        high: total + (lodgingRange.high - mine.lodging.amountMinor) + (dailyRange.high - mine.daily.amountMinor),
+      },
+      lodgingRange,
+      dailyRange,
     },
+    partSources: {
+      international: uniq(intlSources),
+      intercity: uniq(route.intercityLegs.map((g) => g.pricePerPerson.source)),
+      lodging: uniq(picked("lodging").map((p) => p.source)),
+      daily: uniq(picked("daily_spend").map((p) => p.source)),
+    },
+    fx: [...fxSeen.values()],
+    staleCities: uniq(l.picks.filter((p) => p.stale && stopIds.has(p.cityId)).map((p) => l.nameOf(p.cityId))),
     sources: l.hideSyntheticSource ? mine.priceSources.filter((x) => x !== "synthetic") : mine.priceSources,
     // From the viewer's own ceiling here, so the saved group result never needs a budget in it.
     budget: l.ceiling ? { overBudget: mine.total.amountMinor > l.ceiling.amountMinor, headroomMinor: l.ceiling.amountMinor - mine.total.amountMinor } : null,

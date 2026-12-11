@@ -81,8 +81,21 @@ export interface RenderOptions {
   allFlags?: boolean;
 }
 
+/**
+ * The Lab runs on real prices when the server sends `live.lab`: the demo scripts (which compute from
+ * the mockup's own tables) give way to one script that asks the server. Without it the page is the
+ * demo, byte for byte.
+ */
+export function swapInLiveLab(html: string): string {
+  const drop = (file: string) => (h: string) => h.replace(new RegExp(`<script src="${file.replace(".", "\\.")}"></script>\\n?`), "");
+  return ["prototype-facts.js", "prototype-variant-e.js", "lab-mount-e.js"]
+    .reduce((h, f) => drop(f)(h), html)
+    .replace('<script src="lab.js"></script>', '<script src="lab-live.js"></script>');
+}
+
 export async function renderPage(name: PageName, opts: RenderOptions): Promise<Response> {
   let html = await template(name);
+  if (name === "lab" && typeof opts.live === "object" && opts.live !== null && "lab" in opts.live) html = swapInLiveLab(html);
   if (opts.allFlags) html = html.replace('src="vendor/flags-lite.js"', 'src="../pr-b-v2/flags-data.js"');
   html = rewriteLinks(rewriteAssets(html), opts.urls);
   if (opts.title) html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${opts.title.replace(/[<>&]/g, "")}, Layover</title>`);

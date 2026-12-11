@@ -36,6 +36,14 @@
     sp.textContent = 'Still pricing: ' + still.join(', ');
     meta.appendChild(sp);
   }
+  /* the viewer's own cost for the Most Wanted route, from the same data as the Routes page */
+  var head = g.LAYOVER_LIVE.pricing && g.LAYOVER_LIVE.pricing.headline;
+  if (head && meta) {
+    var hc = doc.createElement('span'); hc.id = 'headline-cost';
+    hc.textContent = head.price + ' on the Most Wanted route';
+    if (head.sources) hc.setAttribute('title', 'Prices from: ' + head.sources);
+    meta.appendChild(hc);
+  }
   var map = $('#map');
   if (map) map.setAttribute('data-label', 'Map of the trip cities. Everyone flies from ' + (T.origin ? T.origin.city : 'their home airport') + '.');
 
