@@ -181,6 +181,7 @@
     /* Trip switcher menu */
     var tripBtn = $('#trip-btn'), tripMenu = $('#trip-menu');
     if (tripBtn && tripMenu && T) {
+      if (T.isLive) { var tn = tripBtn.querySelector('span'); if (tn) tn.textContent = T.name; }
       tripMenu.innerHTML =
         '<div class="menu__label" role="presentation"><span class="menu__strong">' + esc(T.name) + '</span><span>Current trip</span></div>' +
         '<a class="menu__item" role="menuitem" href="' + g.LURL('trip', 'trip.html') + '"><svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + ICONS.check + '</svg>' + esc(T.name) + '</a>' +

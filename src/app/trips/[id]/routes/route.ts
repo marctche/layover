@@ -16,5 +16,5 @@ export async function GET(_request: Request, ctx: RouteContext<"/trips/[id]/rout
   if (needsRankFirst(view)) redirect(`/trips/${encodeURIComponent(id)}/rank`);
   const { store } = await createRequestServices();
   const routes = buildLiveRoutes(await getRoutesView(store, { tripId: id }), live, await stillPricingNames(id));
-  return renderPage("routes", { urls: urlsFor(id), live: { trip: live, routes }, title: live.name });
+  return renderPage("routes", { urls: urlsFor(id), live: { trip: live, routes }, title: live.name, allFlags: true });
 }

@@ -27,5 +27,5 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/trips/[id]/l
         0,
         [],
       );
-  return renderPage("lab", { urls: urlsFor(id), live: { trip: live, lab }, title: live.name });
+  return renderPage("lab", { urls: urlsFor(id), live: { trip: live, lab }, title: live.name, allFlags: true });
 }

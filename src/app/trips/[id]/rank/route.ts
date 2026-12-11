@@ -7,5 +7,5 @@ import { buildLiveRank } from "@/ui/v11/live";
 export async function GET(_request: Request, ctx: RouteContext<"/trips/[id]/rank">) {
   const { id } = await ctx.params;
   const { view, live } = await loadTripPage(id, `/trips/${encodeURIComponent(id)}/rank`);
-  return renderPage("rank", { urls: urlsFor(id), live: { trip: live, rank: buildLiveRank(view, live) }, title: live.name });
+  return renderPage("rank", { urls: urlsFor(id), live: { trip: live, rank: buildLiveRank(view, live) }, title: live.name, allFlags: true });
 }
