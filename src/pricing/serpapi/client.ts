@@ -13,13 +13,15 @@ export interface SearchCall {
   legs: readonly PlannedLeg[];
   /** From the chosen outbound option; makes this the return-leg call of a multi-city search. */
   departureToken?: string;
+  /** The trip currency. Defaults to CURRENCY. */
+  currency?: string;
 }
 
 /** Parameters without the key: safe to hash, cache and log. */
 export function buildSearchParams(call: SearchCall): SearchParams {
   const base: SearchParams = {
     engine: "google_flights",
-    currency: CURRENCY,
+    currency: call.currency ?? CURRENCY,
     gl: "ca",
     hl: "en",
     adults: String(ADULTS),
@@ -43,29 +45,80 @@ export class SerpApiError extends Error {
   }
 }
 
+/** The call failed before reaching the provider, or the provider refused it for auth. SerpApi does not bill it, so callers hand the reserved call back. */
+export class SerpApiUnbilledError extends SerpApiError {
+  constructor(message: string) {
+    super(message);
+    this.name = "SerpApiUnbilledError";
+  }
+}
+
+const INVALID_KEY_BODY = /invalid api key/i;
+
 export const scrubKey = (text: string, apiKey: string): string =>
   apiKey ? text.split(apiKey).join("[redacted]").split(encodeURIComponent(apiKey)).join("[redacted]") : text;
 
-export type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+/** A SerpApi call that has not answered in this long is given up on. */
+export const SERPAPI_TIMEOUT_MS = 15_000;
+
+export const secondsLabel = (ms: number): string => `${ms / 1000} s`;
+
+/** The call did not answer in time. It may still have been billed, so callers count it as spent. */
+export class SerpApiTimeoutError extends SerpApiError {
+  constructor(ms: number) {
+    super(`timed out after ${secondsLabel(ms)}`);
+    this.name = "SerpApiTimeoutError";
+  }
+}
+
+export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+
+function errorOf(text: string): string {
+  try {
+    const e = (JSON.parse(text) as { error?: unknown } | null)?.error;
+    return typeof e === "string" ? e : "";
+  } catch {
+    return "";
+  }
+}
 
 /** Returns the response text with the key removed. Throws a SerpApiError that names neither URL nor key. */
-export async function searchOnce(params: SearchParams, deps: { apiKey: string; fetch: FetchLike }): Promise<string> {
-  if (!deps.apiKey) throw new SerpApiError("SERPAPI_API_KEY is not set");
+export async function searchOnce(params: SearchParams, deps: { apiKey: string; fetch: FetchLike; timeoutMs?: number }): Promise<string> {
+  if (!deps.apiKey) throw new SerpApiUnbilledError("SERPAPI_API_KEY is not set");
   const url = `${SEARCH_URL}?${new URLSearchParams({ ...params, api_key: deps.apiKey }).toString()}`;
+  const timeoutMs = deps.timeoutMs ?? SERPAPI_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new SerpApiTimeoutError(timeoutMs));
+    }, timeoutMs);
+  });
 
-  let response: Awaited<ReturnType<FetchLike>>;
+  const work = async (): Promise<string> => {
+    let response: Awaited<ReturnType<FetchLike>>;
+    try {
+      response = await deps.fetch(url, { signal: controller.signal });
+    } catch {
+      throw new SerpApiUnbilledError("network error reaching the provider");
+    }
+    const refused = response.status === 401 || response.status === 403;
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw refused ? new SerpApiUnbilledError(`HTTP ${response.status}: unreadable body`) : new SerpApiError(`HTTP ${response.status}: unreadable body`);
+    }
+    if (refused) throw new SerpApiUnbilledError(`HTTP ${response.status}`);
+    if (INVALID_KEY_BODY.test(errorOf(text))) throw new SerpApiUnbilledError(`HTTP ${response.status}: invalid API key`);
+    // A provider error body is JSON with an `error` field; verification turns it into a miss.
+    if (!response.ok && !text.trimStart().startsWith("{")) throw new SerpApiError(`HTTP ${response.status}`);
+    return scrubKey(text, deps.apiKey);
+  };
   try {
-    response = await deps.fetch(url);
-  } catch {
-    throw new SerpApiError("network error reaching the provider");
+    return await Promise.race([work(), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
-  let text: string;
-  try {
-    text = await response.text();
-  } catch {
-    throw new SerpApiError(`HTTP ${response.status}: unreadable body`);
-  }
-  // A provider error body is JSON with an `error` field; verification turns it into a miss.
-  if (!response.ok && !text.trimStart().startsWith("{")) throw new SerpApiError(`HTTP ${response.status}`);
-  return scrubKey(text, deps.apiKey);
 }

@@ -167,10 +167,17 @@ export function verifySearchResponse(raw: unknown, request: SearchRequest, fetch
   }
 
   if (options.length === 0) return miss("no_valid_options", `all ${rawOptions.length} options failed`, rejected);
+  const url = body.search_metadata.google_flights_url;
   return {
     ok: true,
     options: options.sort(rank),
     rejected,
-    provenance: { provider: "serpapi", searchId: body.search_metadata.id, fetchedAt, adults: request.adults },
+    provenance: {
+      provider: "serpapi",
+      searchId: body.search_metadata.id,
+      fetchedAt,
+      adults: request.adults,
+      ...(typeof url === "string" && url.startsWith("https://") ? { url } : {}),
+    },
   };
 }

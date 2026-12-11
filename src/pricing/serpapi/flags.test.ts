@@ -67,6 +67,14 @@ describe("responseFlags", () => {
     expect(responseFlags(search([636, 800, 1000, 1100]))).toEqual([]);
   });
 
+  it("does not hold a real wide spread (sweden 28, KEF to YOW, CAD)", () => {
+    expect(responseFlags(search([1016, 1280, 1559, 1884, 4099, 4267, 9466]))).toEqual([]);
+  });
+
+  it("still holds a true outlier against the next three cheapest", () => {
+    expect(responseFlags(search([100, 900, 950, 1000, 9000]))).toMatchObject([{ code: "far_below_response_options", severity: "hold" }]);
+  });
+
   it("needs enough options to compare", () => {
     expect(responseFlags(search([100, 1000, 1000]))).toEqual([]);
   });
@@ -100,6 +108,25 @@ describe("reviewPrices", () => {
     const { held, usable } = reviewPrices([...normal, leg("long", 330, 3000)]);
     expect(held).toEqual([]);
     expect(codes(usable.find((p) => p.id === "long"))).toEqual([]);
+  });
+
+  it("does not hold a longer leg because short hops cost more per km (ARN to KEF against ARN to SVG)", () => {
+    const hops = [leg("svg", 120, 1100), leg("osl", 95, 520), leg("cph", 110, 520), leg("hel", 105, 400)];
+    const { held, usable } = reviewPrices([...hops, leg("kef", 100, 2400)]);
+    expect(held).toEqual([]);
+    expect(codes(usable.find((p) => p.id === "kef"))).toEqual([]);
+  });
+
+  it("sweden 28 numbers: ARN to KEF is not held against the other intercity legs", () => {
+    // CAD, km from the airports: the legs the demo trip priced besides the long-haul ones.
+    const hops = [leg("svg-kef", 260, 1660), leg("kef-svg", 488, 1660), leg("kef-arn", 375, 2270), leg("svg-arn", 167, 880), leg("arn-svg", 167, 880)];
+    expect(reviewPrices([...hops, leg("arn-kef", 184, 2270)]).held).toEqual([]);
+  });
+
+  it("still holds a low price when three peers sit within half to double its distance", () => {
+    const peers = [leg("p1", 300, 2000), leg("p2", 330, 2200), leg("p3", 310, 2100)];
+    const { held } = reviewPrices([...peers, leg("bad", 40, 2400)]);
+    expect(held.map((p) => p.id)).toEqual(["bad"]);
   });
 
   it("keeps one outlier from hiding another", () => {

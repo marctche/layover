@@ -15,7 +15,12 @@
 ```
 src/
   app/            Next.js routes, layouts, server actions (thin: parse, authorize, call services),
-                  with shared UI components in app/_components
+                  with shared UI components in app/_components. The signed-in screens
+                  (trips, setup, trip, rank, routes, lab) are route handlers that serve the
+                  HTML pages in ui/v11 (see below).
+  ui/v11/         The design's HTML pages, unchanged, plus the server code that serves them:
+                  asset and link rewriting, the live-data payload, and the page loaders.
+public/v11/       The pages' stylesheets, scripts and vendor files, served as static assets
   server/         Application services: sign-in, trips, invitations, destinations and preferences,
                   budgets, constraints, quotes, saved route scenarios. Owns authorization checks
                   and database access.
@@ -36,6 +41,8 @@ tests/
   db/, auth/      SQL-level access-control tests and real sign-in tests
   fixtures/       The Asia trip scenario
 ```
+
+**How the screens are served:** each signed-in screen is the design's own HTML, CSS and JavaScript. A route handler checks the session and trip membership, builds the page's data on the server from the existing read models, and injects it as `window.LAYOVER_LIVE` before the first script. The page scripts merge that over their built-in demo values, so a field with no backend yet keeps its demo value. Pages link to each other with plain anchors and full page loads. Writes (create a trip, rate a city, suggest a city) go through JSON routes under `/api/v11` that call the same services as the server actions.
 
 **Why `domain/` is pure:** the route, constraint and cost logic is the part that must be correct and defensible. With no I/O it is:
 - fast to unit test;

@@ -144,6 +144,8 @@ const quoteBase = {
   durationMinutes: z.number().int().min(1).max(100_000),
   amountMinor: minorUnits,
   currency,
+  /** `mine` counts for the author only; `shared` for everyone. Default: mine (a fare is what that member pays). */
+  scope: z.enum(["shared", "mine"]).default("mine"),
   /** Quotes do not need to expire; when they do, it must be in the future. */
   expiresAt: z.iso.datetime().nullable().default(null),
 };
@@ -178,6 +180,26 @@ export const addManualQuoteInput = z.discriminatedUnion("kind", [
 
 export const removeQuoteInput = z.object({ tripId: z.uuid(), quoteId: z.uuid() }).strict();
 
+// A member's own price for a city: lodging (a total, optionally with the stay dates) or daily spend
+// (per day). The currency is the trip's, set server-side. Scope defaults by category in the service.
+export const addCityCostInput = z
+  .object({
+    tripId: z.uuid(),
+    destinationId: z.uuid(),
+    category: z.enum(["lodging", "daily_spend"]),
+    amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    scope: z.enum(["shared", "mine"]).optional(),
+    checkIn: isoDate.nullable().default(null),
+    checkOut: isoDate.nullable().default(null),
+  })
+  .strict()
+  .refine((v) => (v.checkIn === null) === (v.checkOut === null), { message: "Give both stay dates or neither", path: ["checkOut"] })
+  .refine((v) => v.checkIn === null || v.checkOut === null || v.checkOut > v.checkIn, { message: "Check-out must be after check-in", path: ["checkOut"] })
+  .refine((v) => v.category === "lodging" || v.checkIn === null, { message: "Stay dates apply to lodging only", path: ["checkIn"] });
+
+export const removeCityCostInput = z.object({ tripId: z.uuid(), costId: z.uuid() }).strict();
+export const cityPricesInput = z.object({ tripId: z.uuid(), destinationId: z.uuid() }).strict();
+
 export const setMyAvailabilityInput = z
   .object({
     tripId: z.uuid(),
@@ -194,6 +216,22 @@ export const setMyAvailabilityInput = z
   .strict();
 
 export const tripScopedInput = z.object({ tripId: z.uuid() }).strict();
+
+// Compare routes and the private Lab. The route id is the engine's opaque id (a JSON array of
+// city ids). The server finds the baseline itself, so nothing here is trusted as a price or a date.
+const cityRef = z.string().min(1).max(64);
+const labNights = z.number().int().min(1).max(60);
+const labStops = z.array(z.object({ cityId: cityRef, nights: labNights }).strict()).min(1).max(8);
+const labEdit = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("remove"), cityId: cityRef }).strict(),
+  z.object({ type: z.literal("nights"), cityId: cityRef, nights: labNights }).strict(),
+  z.object({ type: z.literal("add"), cityId: cityRef, nights: labNights.optional(), index: z.number().int().min(0).max(8).optional() }).strict(),
+  z.object({ type: z.literal("move"), cityId: cityRef, toIndex: z.number().int().min(0).max(8) }).strict(),
+  z.object({ type: z.literal("swap"), cityId: cityRef, withCityId: cityRef }).strict(),
+]);
+export const labAskInput = z
+  .object({ tripId: z.uuid(), routeId: z.string().min(1).max(600), stops: labStops, edits: z.array(labEdit).min(1).max(8) })
+  .strict();
 
 export function parseInput<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
   const result = schema.safeParse(raw);
@@ -243,6 +281,8 @@ export const createTripSetupInput = z
     startDate: isoDate,
     endDate: isoDate,
     departureAirport: airport,
+    /** The group already knows where it is going: open at Compare routes with no ranking. */
+    skipVoting: z.boolean().optional(),
     countries: z
       .array(
         z

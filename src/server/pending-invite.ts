@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ServiceError } from "./errors";
 import { joinWithInvite } from "./invites";
 import { requireUser } from "./access";
+import { getSessionState, postSignInTarget } from "./auth";
 import type { InvitePreview, Store } from "./store";
 
 // An invite token waits in this cookie while a visitor signs in. It is never placed in a URL
@@ -96,4 +97,30 @@ export function inviteOutcomePath(result: RedeemResult | { kind: "declined" }): 
     default:
       return "/trips";
   }
+}
+
+/**
+ * Where every sign-in ends, as data: the path to go to and whether the pending-invite cookie
+ * is spent. Shared by /auth/continue and the code sign-in action. Read-only: it never joins a
+ * trip, so a GET or a redirect can never change membership.
+ */
+export async function resolvePostSignIn(
+  store: Store,
+  next: string | null | undefined,
+  pending: string | undefined,
+): Promise<{ path: string; clearPending: boolean }> {
+  const target = postSignInTarget(next);
+  const session = await getSessionState(store);
+  if (session.state === "signed_out") return { path: `/sign-in?next=${encodeURIComponent(target)}`, clearPending: false };
+  if (session.state === "needs_name") return { path: `/welcome?next=${encodeURIComponent(target)}`, clearPending: false };
+  if (pending === undefined) return { path: target, clearPending: false };
+
+  const state = await resolveInviteConfirmation(store, pending);
+  if (state.kind === "confirm") return { path: "/join/confirm", clearPending: false };
+  if (state.kind === "none") return { path: target, clearPending: false };
+  // Already a member, or the link no longer works: nothing to confirm, so the cookie is spent.
+  return {
+    path: inviteOutcomePath(state.kind === "already_member" ? { kind: "already_member", tripId: state.tripId } : { kind: "invalid" }),
+    clearPending: true,
+  };
 }

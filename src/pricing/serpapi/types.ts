@@ -77,6 +77,8 @@ export interface Provenance {
   searchId: string;
   fetchedAt: string;
   adults: number;
+  /** Google Flights page for the search, for hand spot-checks. */
+  url?: string;
 }
 
 export type VerifiedSearch =

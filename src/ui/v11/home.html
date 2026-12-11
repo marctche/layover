@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- impeccable-disable flat-type-hierarchy -- false positive: the static scan does not resolve home.css/trip.css; rendered sizes are h1 72px display, h2 22px, body 14px -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your trips on Layover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,100..700&family=Martian+Mono:wdth,wght@75..112.5,400..600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="trip.css">
+<link rel="stylesheet" href="home.css">
+</head>
+<body class="page-home">
+<a class="skip" href="#main">Skip to content</a>
+
+<aside class="mock-layer" aria-label="Demo data notice">
+<div class="mock-left">
+  <p class="demo-tag" id="demo-tag"><span class="demo-tag__dot" aria-hidden="true"></span>Demo data</p>
+</div>
+</aside>
+
+<header class="nav" id="nav">
+  <nav class="nav__bar" aria-label="Primary">
+    <a class="nav__mark is-active" href="home.html">Layover</a>
+    <span class="nav__sep" aria-hidden="true"></span>
+    <ul class="nav__links">
+      <li><a class="nav__link" href="home.html" aria-current="page">All trips</a></li>
+      <li><a class="nav__link" href="trip.html">Asia ’27</a></li>
+    </ul>
+    <div class="nav__end">
+      <button class="icon-btn" type="button" id="bell-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="bell-pop" aria-label="Notifications, 2 new">
+        <svg class="i" data-i="bell" aria-hidden="true"></svg><span class="icon-btn__dot" aria-hidden="true"></span>
+      </button>
+      <button class="nav__me" type="button" id="me-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="me-menu" aria-label="Your account, Jin">
+        <span class="avatar" style="--h:250" aria-hidden="true">J</span>
+      </button>
+    </div>
+  </nav>
+</header>
+
+<main id="main" class="page">
+  <div class="home-split">
+    <section class="home-cards-col" aria-label="Trips in progress">
+    <section class="home-head" aria-labelledby="home-title">
+      <div class="home-head__text">
+        <h1 id="home-title">Your trips</h1>
+      </div>
+      <div class="home-head__actions">
+        <a class="btn btn--primary" href="setup.html">
+          <svg class="i" data-i="plus" aria-hidden="true"></svg>Plan a new trip
+        </a>
+      </div>
+    </section>
+
+      <ul class="home-grid" id="home-grid"></ul>
+    </section>
+
+    <section class="home-globe-col" id="map-panel" data-style="light" aria-label="World trip globe">
+      <div class="globe-stage" id="home-map" role="region" aria-label="Interactive 3D globe showing your three trips in progress: Montréal weekend in Canada, Lisbon and Porto in Portugal, and Asia ’27 across Japan, South Korea, China, and Hong Kong. All trips fly out of Ottawa (YOW). Drag to rotate.">
+        <canvas class="globe-canvas" id="globe-canvas"></canvas>
+        <svg class="globe-svg map" id="globe-svg" aria-hidden="true"></svg>
+        <div class="globe-pop" id="globe-pop" hidden></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="popover" id="bell-pop" role="dialog" aria-labelledby="bell-h" hidden>
+  <div class="popover__head">
+    <h2 id="bell-h">Notifications</h2>
+    <button class="btn btn--ghost btn--xs" type="button" id="mark-read">Mark all as read</button>
+  </div>
+  <ul class="notes" id="notes"></ul>
+</div>
+
+<div class="menu" id="me-menu" role="menu" aria-label="Your account" hidden>
+  <div class="menu__label" role="presentation"><span class="menu__strong">Jin</span><span>Ottawa (<span class="code">YOW</span>)</span></div>
+  <div class="menu__sep" role="separator"></div>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#profile" data-demo="your profile"><svg class="i" data-i="user" aria-hidden="true"></svg>Profile</a>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#notifications" data-demo="notification settings"><svg class="i" data-i="sliders" aria-hidden="true"></svg>Notification settings</a>
+  <div class="menu__sep" role="separator"></div>
+  <form method="post" action="/auth/sign-out" style="display:contents"><button type="submit" class="menu__item" role="menuitem" tabindex="-1" style="background:none;border:0;font:inherit;color:inherit;width:100%;text-align:left;cursor:pointer"><svg class="i" data-i="logout" aria-hidden="true"></svg>Sign out</button></form>
+</div>
+
+<div class="tooltip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/d3-array.min.js"></script>
+<script src="vendor/d3-geo.min.js"></script>
+<script src="vendor/topojson-client.min.js"></script>
+<script src="vendor/world-data.js"></script>
+<script src="vendor/flags-lite.js"></script>
+<script src="shared/trip-data.js"></script>
+<script src="shared/map.js"></script>
+<script src="shared/chrome.js"></script>
+<script src="home.js"></script>
+</body>
+</html>

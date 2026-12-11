@@ -27,7 +27,7 @@ export type CompareResult = { ok: true; comparison: RouteComparison } | { ok: fa
 
 const diff = (b: Money, a: Money) => money(b.amountMinor - a.amountMinor, b.currency);
 
-function deltaFor(a: TravelerCost, b: TravelerCost): MoneyDelta {
+export function deltaFor(a: TravelerCost, b: TravelerCost): MoneyDelta {
   return {
     international: diff(b.international, a.international),
     intercity: diff(b.intercity, a.intercity),

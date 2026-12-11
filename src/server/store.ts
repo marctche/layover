@@ -243,13 +243,16 @@ export interface QuoteRow {
   currency: string;
   adults: number;
   source: QuoteSource;
+  /** `mine`: counts for its author only. Machine-written rows are always `shared`. */
+  scope: "shared" | "mine";
   provider: string | null;
   fetchedAt: string;
   expiresAt: string | null;
   createdBy: string | null;
 }
 
-export type NewManualQuote = Omit<QuoteRow, "id" | "source" | "fetchedAt" | "createdBy" | "adults" | "provider"> & {
+export type NewManualQuote = Omit<QuoteRow, "id" | "source" | "fetchedAt" | "createdBy" | "adults" | "provider" | "scope"> & {
+  scope?: "shared" | "mine";
   tripId: string;
   createdBy: string;
 };
@@ -296,7 +299,8 @@ export interface PlanningStore {
     input: unknown;
     result: unknown;
     ok: boolean;
-    createdBy: string;
+    /** Null when the server saved it after a pricing run, with no member acting. */
+    createdBy: string | null;
   }): Promise<ScenarioRow>;
 }
 

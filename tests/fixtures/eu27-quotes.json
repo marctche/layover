@@ -1,0 +1,236 @@
+{
+ "_note": "Read from the local DB (trip eu 27, run 2026-12-11 15:10). Prices are the saved live answers, CAD minor units. City ids are slugs.",
+ "quotes": [
+  {
+   "kind": "leg",
+   "from": "barcelona",
+   "to": "milan",
+   "returnFrom": null,
+   "originAirport": "BCN",
+   "destinationAirport": "MXP",
+   "minutes": 100,
+   "returnMinutes": null,
+   "amountMinor": 3900
+  },
+  {
+   "kind": "leg",
+   "from": "barcelona",
+   "to": "paris",
+   "returnFrom": null,
+   "originAirport": "BCN",
+   "destinationAirport": "BVA",
+   "minutes": 120,
+   "returnMinutes": null,
+   "amountMinor": 4700
+  },
+  {
+   "kind": "long_haul_fare",
+   "from": null,
+   "to": "milan",
+   "returnFrom": "manchester",
+   "originAirport": "YOW",
+   "destinationAirport": "YOW",
+   "minutes": 725,
+   "returnMinutes": 710,
+   "amountMinor": 130800
+  },
+  {
+   "kind": "long_haul_fare",
+   "from": null,
+   "to": "barcelona",
+   "returnFrom": "manchester",
+   "originAirport": "YOW",
+   "destinationAirport": "YOW",
+   "minutes": 694,
+   "returnMinutes": 710,
+   "amountMinor": 120800
+  },
+  {
+   "kind": "leg",
+   "from": "manchester",
+   "to": "barcelona",
+   "returnFrom": null,
+   "originAirport": "LPL",
+   "destinationAirport": "BCN",
+   "minutes": 140,
+   "returnMinutes": null,
+   "amountMinor": 5800
+  },
+  {
+   "kind": "leg",
+   "from": "milan",
+   "to": "barcelona",
+   "returnFrom": null,
+   "originAirport": "MXP",
+   "destinationAirport": "BCN",
+   "minutes": 100,
+   "returnMinutes": null,
+   "amountMinor": 3900
+  },
+  {
+   "kind": "leg",
+   "from": "manchester",
+   "to": "paris",
+   "returnFrom": null,
+   "originAirport": "MAN",
+   "destinationAirport": "BVA",
+   "minutes": 75,
+   "returnMinutes": null,
+   "amountMinor": 5600
+  },
+  {
+   "kind": "leg",
+   "from": "manchester",
+   "to": "milan",
+   "returnFrom": null,
+   "originAirport": "LPL",
+   "destinationAirport": "BGY",
+   "minutes": 130,
+   "returnMinutes": null,
+   "amountMinor": 5600
+  },
+  {
+   "kind": "leg",
+   "from": "milan",
+   "to": "paris",
+   "returnFrom": null,
+   "originAirport": "MXP",
+   "destinationAirport": "BVA",
+   "minutes": 100,
+   "returnMinutes": null,
+   "amountMinor": 4700
+  },
+  {
+   "kind": "leg",
+   "from": "milan",
+   "to": "manchester",
+   "returnFrom": null,
+   "originAirport": "BGY",
+   "destinationAirport": "MAN",
+   "minutes": 135,
+   "returnMinutes": null,
+   "amountMinor": 6300
+  },
+  {
+   "kind": "leg",
+   "from": "paris",
+   "to": "barcelona",
+   "returnFrom": null,
+   "originAirport": "BVA",
+   "destinationAirport": "BCN",
+   "minutes": 105,
+   "returnMinutes": null,
+   "amountMinor": 8000
+  },
+  {
+   "kind": "leg",
+   "from": "paris",
+   "to": "manchester",
+   "returnFrom": null,
+   "originAirport": "BVA",
+   "destinationAirport": "MAN",
+   "minutes": 80,
+   "returnMinutes": null,
+   "amountMinor": 5100
+  },
+  {
+   "kind": "leg",
+   "from": "paris",
+   "to": "milan",
+   "returnFrom": null,
+   "originAirport": "ORY",
+   "destinationAirport": "MXP",
+   "minutes": 95,
+   "returnMinutes": null,
+   "amountMinor": 6300
+  },
+  {
+   "kind": "leg",
+   "from": "milan",
+   "to": null,
+   "returnFrom": null,
+   "originAirport": "MXP",
+   "destinationAirport": "YOW",
+   "minutes": 1997,
+   "returnMinutes": null,
+   "amountMinor": 85300
+  },
+  {
+   "kind": "leg",
+   "from": "barcelona",
+   "to": null,
+   "returnFrom": null,
+   "originAirport": "BCN",
+   "destinationAirport": "YOW",
+   "minutes": 660,
+   "returnMinutes": null,
+   "amountMinor": 67400
+  }
+ ],
+ "cityCosts": [
+  {
+   "city": "barcelona",
+   "category": "daily_spend",
+   "lowMinor": 6986,
+   "midMinor": 16300,
+   "highMinor": 41139,
+   "source": "estimate"
+  },
+  {
+   "city": "barcelona",
+   "category": "lodging",
+   "lowMinor": 8350,
+   "midMinor": 11950,
+   "highMinor": 14075,
+   "source": "live"
+  },
+  {
+   "city": "manchester",
+   "category": "daily_spend",
+   "lowMinor": 5577,
+   "midMinor": 12084,
+   "highMinor": 22309,
+   "source": "estimate"
+  },
+  {
+   "city": "manchester",
+   "category": "lodging",
+   "lowMinor": 5275,
+   "midMinor": 6350,
+   "highMinor": 7900,
+   "source": "live"
+  },
+  {
+   "city": "milan",
+   "category": "daily_spend",
+   "lowMinor": 6986,
+   "midMinor": 13195,
+   "highMinor": 24838,
+   "source": "estimate"
+  },
+  {
+   "city": "milan",
+   "category": "lodging",
+   "lowMinor": 13400,
+   "midMinor": 16450,
+   "highMinor": 23750,
+   "source": "live"
+  },
+  {
+   "city": "paris",
+   "category": "daily_spend",
+   "lowMinor": 8538,
+   "midMinor": 17076,
+   "highMinor": 31048,
+   "source": "estimate"
+  },
+  {
+   "city": "paris",
+   "category": "lodging",
+   "lowMinor": 9400,
+   "midMinor": 12000,
+   "highMinor": 16625,
+   "source": "live"
+  }
+ ]
+}

@@ -50,6 +50,14 @@ export interface CityCosts {
   cityId: string;
   lodgingPerPersonPerNight: Quote;
   dailySpendPerPerson: Quote;
+  /** Low and high tiers around the mid price above, for showing a range. Absent when only one number is known. */
+  lodgingRange?: PriceRange;
+  dailySpendRange?: PriceRange;
+}
+
+export interface PriceRange {
+  low: Money;
+  high: Money;
 }
 
 export interface Preference {

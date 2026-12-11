@@ -12,7 +12,6 @@ interface Props {
   initials: string;
   /** Routes unlock once the group is ranking or comparing. Shown with a lock until then. */
   routesLocked?: boolean;
-  rankLocked?: boolean;
 }
 
 const link = "rounded-lg px-2.5 py-1.5 text-[0.8125rem] transition-colors";
@@ -21,7 +20,7 @@ const link = "rounded-lg px-2.5 py-1.5 text-[0.8125rem] transition-colors";
  * The floating navigation pill: wordmark, trip switcher, section links, one quiet notification
  * dot, and the avatar menu. Dropdowns are native details elements, so they work without script.
  */
-export function AppNav({ trips, current, active, notifications, initials, routesLocked = true, rankLocked = false }: Props) {
+export function AppNav({ trips, current, active, notifications, initials, routesLocked = true }: Props) {
   const base = current ? `/trips/${current.id}` : "/trips";
   const item = (name: NavSection, label: string, href: string, locked?: boolean) =>
     locked ? (
@@ -87,7 +86,7 @@ export function AppNav({ trips, current, active, notifications, initials, routes
             <>
               {item("overview", "Overview", base)}
               {item("cities", "Cities", `${base}#cities`)}
-              {item("rank", "Rank", `${base}/rank`, rankLocked)}
+              {item("rank", "Rank", `${base}/rank`)}
               {item("routes", "Routes", `${base}/routes`, routesLocked)}
             </>
           ) : null}

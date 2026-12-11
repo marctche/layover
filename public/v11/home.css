@@ -1,0 +1,588 @@
+/* Layover v11 "quiet": App Home (/trips).
+   Inherits tokens, primitives, nav, map-panel, and footer from trip.css. */
+
+/* home only: the nav sits top right, right edge lined up with the page edge (above the Map control) */
+.nav {
+  left: auto; transform: none;
+  right: max(var(--page-x), calc((100vw - 1520px) / 2 + var(--page-x)));
+}
+.nav__mark.is-active {
+  color: var(--fg);
+}
+.nav__links {
+  margin: 0 auto 0 4px;
+}
+.nav__end {
+  margin-left: auto;
+}
+.mock-screens {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mock-screen-link {
+  font: 500 var(--t-xs)/1 var(--font);
+  color: var(--fg-2);
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--card);
+  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.mock-screen-link:hover {
+  color: var(--fg);
+  border-color: var(--border-strong);
+  background: var(--muted);
+}
+
+/* ---------- page header & CTA ---------- */
+
+.home-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  padding-top: 0;
+}
+.home-head h1 {
+  font: 200 clamp(2.5rem, 4vw, 3.625rem)/0.95 var(--font);
+  font-stretch: 125%;
+  letter-spacing: -0.025em;
+  margin-left: -0.04em;
+}
+.home-head__sub {
+  margin-top: 8px;
+  font-size: var(--t-md);
+  color: var(--muted-fg);
+  max-width: 54ch;
+}
+.home-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  padding-bottom: 2px;
+}
+
+/* ---------- two-column desktop split & borderless 3D globe ---------- */
+
+.home-split {
+  display: grid;
+  grid-template-columns: minmax(400px, 430px) minmax(0, 1fr);
+  gap: clamp(24px, 3vw, 44px);
+  align-items: center;
+  margin-top: 20px;
+}
+
+.home-cards-col {
+  min-width: 0;
+}
+
+.home-globe-col {
+  position: relative;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  --m-bg: var(--bg);
+  --m-dot0: oklch(0.84 0.004 85);
+  --m-dot1: oklch(0.65 0.005 85);
+  --m-border: oklch(0.875 0.004 85);
+  --m-ink: var(--fg);
+  --m-fg2: oklch(0.46 0.004 85);
+  --m-acc: var(--accent);
+  --m-tag: var(--card);
+  transition: background-color 240ms var(--ease), border-color 240ms var(--ease);
+}
+
+.home-globe-col[data-style="dark"] {
+  border-radius: var(--r-xl);
+  border: 1px solid var(--m-edge);
+  background: var(--m-bg);
+  overflow: hidden;
+  --m-bg: oklch(0.17 0.005 260);
+  --m-edge: oklch(0.17 0.005 260);
+  --m-dot0: oklch(0.31 0.008 260);
+  --m-dot1: oklch(0.52 0.01 260);
+  --m-border: oklch(0.28 0.008 260);
+  --m-ink: oklch(0.94 0.004 90);
+  --m-fg2: oklch(0.74 0.01 260);
+  --m-acc: oklch(0.87 0.15 120);
+  --m-tag: oklch(0.17 0.005 260);
+}
+
+.globe-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(420px, calc(100vh - 230px), 620px);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.globe-stage.is-dragging {
+  cursor: grabbing;
+}
+.globe-canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.globe-svg {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.map .trip-cluster {
+  cursor: pointer;
+}
+.map .trip-cluster .pt,
+.map .trip-cluster .ring,
+.map .trip-cluster .fixed-ring {
+  transition: transform 160ms var(--ease), stroke-width 160ms var(--ease);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.map .trip-cluster:hover .pt,
+.map .trip-cluster.is-active .pt,
+.map .trip-cluster:hover .ring,
+.map .trip-cluster.is-active .ring {
+  transform: scale(1.28);
+}
+.map .trip-cluster:hover .nm,
+.map .trip-cluster.is-active .nm {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.map .origin-dot {
+  fill: var(--m-ink);
+  stroke: var(--m-bg);
+  stroke-width: 1.5;
+}
+.map .trip-label {
+  font: 500 13px/1 var(--font);
+  font-stretch: 108%;
+  fill: var(--m-ink);
+}
+.map .trip-sub {
+  font: 400 12px/1 var(--font);
+  fill: var(--m-fg2);
+}
+.map .trip-sub .cd {
+  font-family: var(--mono);
+  font-stretch: 87.5%;
+  font-weight: 500;
+  fill: var(--m-ink);
+}
+.map .trip-sub.acc,
+.map .trip-sub.acc .cd {
+  fill: var(--m-acc);
+}
+
+/* floating clickable ticket popover on globe hover (matches boarding-pass stub style) */
+.globe-pop {
+  position: absolute;
+  z-index: 12;
+  width: 284px;
+  max-width: calc(100% - 24px);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-pop);
+  pointer-events: auto;
+  overflow: visible;
+}
+.globe-pop[hidden] {
+  display: none;
+}
+.globe-pop__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px;
+  align-items: stretch;
+  text-decoration: none;
+  color: inherit;
+}
+.globe-pop__main {
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.globe-pop__stub {
+  position: relative;
+  border-left: 1.5px dashed var(--border-strong);
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.globe-pop__stub::before,
+.globe-pop__stub::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--m-bg, var(--bg));
+  border: 1px solid var(--border);
+}
+.globe-pop__stub::before { top: -7px; }
+.globe-pop__stub::after { bottom: -7px; }
+.globe-pop__stamps {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.globe-pop__title {
+  font: 500 var(--t-md)/1.2 var(--font);
+  font-stretch: 108%;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+.globe-pop__dates {
+  font-size: var(--t-xs);
+  color: var(--muted-fg);
+}
+.globe-pop__cta {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 var(--t-xs)/1 var(--font);
+  color: var(--fg);
+  text-decoration: none;
+}
+.globe-pop__cta:hover {
+  color: var(--accent);
+}
+.globe-pop__cta .i {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---------- ticket-stub trip cards stack ---------- */
+
+.home-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: stretch;
+}
+.home-grid > li {
+  display: flex;
+  min-width: 0;
+}
+
+.trip-card {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  color: var(--fg);
+  scroll-margin-top: 88px;
+  transform: none;
+  transition:
+    border-color 180ms var(--ease),
+    box-shadow 180ms var(--ease),
+    background-color 240ms var(--ease);
+}
+.trip-card:hover,
+.trip-card.is-map-hover {
+  transform: none;
+  border-color: var(--border-strong);
+  box-shadow: 0 3px 10px -4px oklch(0.20 0.01 85 / 0.09), 0 12px 26px -14px oklch(0.20 0.01 85 / 0.14);
+}
+.trip-card.is-flash {
+  animation: card-flash 1.4s var(--ease);
+}
+@keyframes card-flash {
+  0%, 28% { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow-card); }
+  100% { border-color: var(--border); box-shadow: var(--shadow-card); }
+}
+.trip-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.trip-card__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 14px 14px 12px 18px;
+  display: flex;
+  flex-direction: column;
+}
+.trip-card__title {
+  font: 300 var(--t-xl)/1.15 var(--font);
+  font-stretch: 112%;
+  letter-spacing: -0.01em;
+}
+.trip-card__dates {
+  margin-top: 5px;
+  font-size: var(--t-xs);
+  color: var(--fg-2);
+}
+.trip-card__meta {
+  margin-top: 2px;
+  margin-bottom: 10px;
+  font-size: var(--t-xs);
+  color: var(--muted-fg);
+}
+.trip-card__meta .code {
+  color: var(--fg-2);
+}
+
+.trip-card__foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.trip-card__crew {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.trip-card__count {
+  font-size: var(--t-xs);
+  color: var(--muted-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.trip-card__status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trip-card__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+  font: 600 var(--t-xs)/1 var(--font);
+  white-space: nowrap;
+}
+
+/* right ticket stub (~1/8 to 1/6 width) with vertical perforation & top/bottom notches */
+.trip-card__stub {
+  position: relative;
+  flex: 0 0 64px;
+  width: 64px;
+  border-left: 1.5px dashed var(--border-strong);
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  transition: border-color 180ms var(--ease);
+}
+.trip-card__stub::before,
+.trip-card__stub::after {
+  content: "";
+  position: absolute;
+  left: -7.5px;
+  width: 14px;
+  height: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  pointer-events: none;
+  transition: border-color 180ms var(--ease);
+}
+.trip-card__stub::before {
+  top: -1px;
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+}
+.trip-card__stub::after {
+  bottom: -1px;
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+}
+.trip-card:hover .trip-card__stub::before,
+.trip-card:hover .trip-card__stub::after,
+.trip-card.is-map-hover .trip-card__stub::before,
+.trip-card.is-map-hover .trip-card__stub::after {
+  border-color: var(--border-strong);
+}
+
+.trip-card__stamps {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  max-width: 52px;
+}
+.trip-card__stamps--grid .stamp--sm {
+  width: 22px;
+  height: 17px;
+}
+.trip-card__stub-step {
+  font-family: var(--mono);
+  font-stretch: 87.5%;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted-fg);
+  letter-spacing: 0.02em;
+  transition: color 180ms var(--ease);
+}
+.trip-card:hover .trip-card__stub-step,
+.trip-card.is-map-hover .trip-card__stub-step {
+  color: var(--fg);
+}
+.trip-card__arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted-fg);
+  flex: none;
+  transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.trip-card:hover .trip-card__arrow,
+.trip-card.is-map-hover .trip-card__arrow {
+  color: var(--fg);
+  background: var(--muted);
+}
+
+.foot {
+  margin-top: 28px;
+  padding-top: 18px;
+  padding-bottom: 24px;
+}
+
+/* ---------- responsive ---------- */
+
+@media (max-width: 1039px) {
+  .home-split {
+    grid-template-columns: 1fr;
+    gap: 24px;
+    align-items: stretch;
+  }
+  .home-globe-col {
+    order: -1;
+  }
+  .globe-stage {
+    height: clamp(320px, 56vw, 460px);
+  }
+}
+
+@media (max-width: 760px) {
+  .home-head {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 680px) {
+  .nav { right: 12px; }
+}
+
+@media (max-width: 680px) {
+  .globe-stage {
+    height: 310px;
+  }
+  .trip-card__main {
+    padding: 14px 12px 12px 14px;
+  }
+  .trip-card__stub {
+    flex: 0 0 58px;
+    width: 58px;
+    padding: 12px 6px;
+  }
+}
+
+@media (max-width: 540px) {
+  .nav__links {
+    display: flex;
+  }
+  .nav__link {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+}
+
+
+/* ---------- no-scroll home: one viewport, sized with vh and clamp ---------- */
+html:has(body.page-home) { height: 100%; overflow: hidden; }
+.page-home { height: 100vh; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+/* mock controls float out of flow: demo tag top left, Map control under the nav at the top right */
+.page-home .mock-layer { position: absolute; top: 0; left: 0; right: 0; height: 0; margin: 0; padding: 0; display: block; max-width: none; z-index: 1; }
+.page-home .mock-left { position: absolute; top: 17px; left: var(--page-x); }
+.page-home .mock-ctls { position: absolute; top: 66px; right: var(--page-x); }
+.page-home main.page {
+  flex: 1 1 auto; min-height: 0; width: 100%;
+  padding-top: 52px; padding-bottom: clamp(12px, 2.4vh, 28px);
+  display: flex; flex-direction: column;
+}
+.page-home .home-split {
+  flex: 1 1 auto; min-height: 0; margin-top: 0;
+  align-items: stretch;
+}
+.page-home .home-cards-col {
+  display: flex; flex-direction: column; min-height: 0;
+  padding-top: clamp(40px, 5.6vh, 64px);
+}
+.page-home .home-head { gap: clamp(8px, 1.8vh, 18px); flex: none; margin-bottom: clamp(10px, 2.2vh, 22px); }
+.page-home .home-head h1 { font-size: clamp(2.25rem, 6.4vh, 3.625rem); }
+.page-home .home-head__sub { margin-top: clamp(4px, 0.8vh, 8px); font-size: var(--t-sm); }
+.page-home .home-head__actions { padding-bottom: 0; }
+.page-home .home-grid {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  gap: clamp(8px, 1.5vh, 14px); align-content: start;
+  padding: 2px 3px 3px 0;
+  scrollbar-width: thin;
+}
+.page-home .home-grid > li { flex: none; }
+.page-home .home-globe-col { min-height: 0; display: flex; flex-direction: column; justify-content: center; }
+.page-home .globe-stage { height: 100%; flex: 1 1 auto; min-height: 0; }
+
+/* compact ticket cards: same look, tighter rhythm */
+.page-home .trip-card__main { padding: clamp(8px, 1.4vh, 13px) 12px clamp(8px, 1.3vh, 11px) 16px; }
+.page-home .trip-card__title { font-size: var(--t-lg); line-height: 1.15; }
+.page-home .trip-card__dates { margin-top: 2px; }
+.page-home .trip-card__meta { margin-top: 1px; margin-bottom: clamp(5px, 1vh, 9px); }
+.page-home .trip-card__foot { padding-top: clamp(5px, 1vh, 8px); flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
+.page-home .trip-card__stub { padding: 8px 6px; gap: 4px; }
+.page-home .trip-card__stamps { max-width: 56px; gap: 3px; }
+
+@media (max-width: 1039px) {
+  html:has(body.page-home) { overflow: auto; height: auto; }
+  .page-home { height: auto; overflow: visible; display: block; }
+  .page-home main.page { padding-top: 120px; }
+  .page-home .home-cards-col { padding-top: 0; }
+  .page-home .home-grid { overflow: visible; }
+  .page-home .globe-stage { height: clamp(320px, 56vw, 460px); }
+}
+
+/* v11 copy pass: meta lines use layout, not separators */
+.trip-card__dates { display: flex; flex-wrap: wrap; gap: 0 14px; }

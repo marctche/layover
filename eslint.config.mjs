@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Other agents' worktrees live here and are not part of this project.
     ".claude/worktrees/**",
+    // The v11 mockup scripts are served as static files, not application source.
+    "public/v11/**",
   ]),
   // Only the data and service layers may talk to Supabase.
   {

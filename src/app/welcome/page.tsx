@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
+import { InviteShell } from "@/app/_components/invite-shell";
 import { firstParam } from "@/app/_lib/request";
 import { createRequestServices, getSessionState, postSignInTarget } from "@/server";
 import { NameForm } from "./name-form";
@@ -8,14 +9,17 @@ export const metadata = { title: "Welcome | Layover" };
 
 export default function WelcomePage({ searchParams }: PageProps<"/welcome">) {
   return (
-    <main className="mx-auto w-full max-w-sm px-4 py-24">
-      <h1 className="headline">What should your friends call you?</h1>
-      <div className="mt-8">
-        <Suspense fallback={<p className="text-sm text-zinc-500">Loading...</p>}>
-          <WelcomeContent searchParams={searchParams} />
-        </Suspense>
+    <InviteShell>
+      <div className="postcard p-6">
+        <p className="label">One thing first</p>
+        <h1 className="mt-1 text-[1.9rem] font-light leading-[1.1] tracking-[-0.015em]" style={{ fontStretch: "108%" }}>What should your friends call you?</h1>
+        <div className="mt-6">
+          <Suspense fallback={<p className="text-sm text-ink-muted">Loading...</p>}>
+            <WelcomeContent searchParams={searchParams} />
+          </Suspense>
+        </div>
       </div>
-    </main>
+    </InviteShell>
   );
 }
 

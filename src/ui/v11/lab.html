@@ -1,0 +1,199 @@
+<!doctype html>
+<!-- PROTOTYPE: four AI Lab variants via ?variant=, throwaway (plus E, the chosen C+B combination) -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private Hypothesis Lab for Asia ’27 on Layover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,100..700&family=Martian+Mono:wdth,wght@75..112.5,400..600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lab.css">
+<link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="nav" id="nav">
+  <nav class="nav__bar" aria-label="Trip">
+    <a class="nav__mark" href="home.html">Layover</a>
+    <span class="nav__sep" aria-hidden="true"></span>
+    <button class="nav__trip" type="button" id="trip-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="trip-menu">
+      <span>Asia ’27</span><svg class="i" data-i="chevrons" aria-hidden="true"></svg>
+      <span class="sr">, switch trip</span>
+    </button>
+    <ul class="nav__links">
+      <li><a class="nav__link" href="trip.html">Overview</a></li>
+      <li><a class="nav__link" href="trip.html#cities">Cities</a></li>
+      <li><a class="nav__link" href="routes.html" aria-current="page">Routes</a></li>
+    </ul>
+    <div class="nav__end">
+      <button class="icon-btn" type="button" id="bell-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="bell-pop" aria-label="Notifications, 2 new">
+        <svg class="i" data-i="bell" aria-hidden="true"></svg><span class="icon-btn__dot" aria-hidden="true"></span>
+      </button>
+      <button class="nav__me" type="button" id="me-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="me-menu" aria-label="Your account, Jin">
+        <span class="avatar" style="--h:250" aria-hidden="true">J</span>
+      </button>
+    </div>
+  </nav>
+</header>
+
+<main id="main" class="page">
+
+  <header class="lab-head">
+    <div class="lab-head__top">
+      <a class="lab-back" href="routes.html">
+        <svg class="i" data-i="arrowLeft" aria-hidden="true"></svg>
+        <span>Back to routes</span>
+      </a>
+      <span class="privacy-pill" role="note">
+        <svg class="i" data-i="eyeOff" aria-hidden="true"></svg>
+        <span>Only you can see this</span>
+      </span>
+    </div>
+    <div class="lab-head__row">
+      <div class="lab-head__title">
+        <p class="lab-head__eyebrow">Private Hypothesis Lab</p>
+        <h1 id="lab-title">Test changes to Route 2</h1>
+      </div>
+      <div class="lab-head__ctl">
+        <span class="lab-ctl-label" id="route-switch-l">Route</span>
+        <div class="seg seg--sm" role="radiogroup" aria-labelledby="route-switch-l" id="route-switch">
+          <button type="button" role="radio" aria-checked="false" tabindex="-1" data-route="1">Route 1</button>
+          <button type="button" role="radio" aria-checked="true" tabindex="0" data-route="2">Route 2</button>
+          <button type="button" role="radio" aria-checked="false" tabindex="-1" data-route="3">Route 3</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <section class="lab-grid" aria-label="Route sandbox">
+    <div class="lab-map-col">
+      <div class="map-panel" id="map-panel" data-style="light">
+        <div class="map-host" id="map" data-label="Interactive route map showing active stops, route legs, and removed stops."></div>
+      </div>
+      <div class="map-legend" aria-label="Map legend">
+        <span class="map-legend__item"><i class="leg-line" aria-hidden="true"></i>Active leg</span>
+        <span class="map-legend__item"><i class="leg-dot leg-dot--active" aria-hidden="true"></i>Active stop</span>
+        <span class="map-legend__item"><i class="leg-dot leg-dot--fixed" aria-hidden="true"></i>Fixed event</span>
+        <span class="map-legend__item"><i class="leg-dot leg-dot--removed" aria-hidden="true"></i>Removed stop</span>
+      </div>
+    </div>
+
+    <div class="lab-side-col">
+      <section class="postcard delta-card" id="delta-card" aria-live="polite" aria-label="Live route impact">
+        <div class="delta-card__top">
+          <div class="delta-card__dates-block">
+            <p class="delta-card__label">Estimated trip window</p>
+            <p class="delta-card__dates" id="delta-dates"><span>Apr 6 to Apr 24, 2027</span><span class="delta-card__nights">18 nights</span></p>
+            <p class="delta-card__time-delta" id="delta-nights" hidden></p>
+          </div>
+          <div class="delta-card__cost-block">
+            <p class="delta-card__label">Estimated cost</p>
+            <p class="delta-card__cost" id="delta-cost">$2,790 to $3,110 est. per person</p>
+            <p class="delta-card__cost-delta" id="delta-cost-diff" hidden></p>
+          </div>
+        </div>
+
+        <div class="delta-card__leg-note" id="new-leg-note" hidden>
+          <svg class="i" data-i="info" aria-hidden="true"></svg>
+          <span>Includes an estimate for the new direct leg.</span>
+        </div>
+
+        <details class="breakdown" id="breakdown">
+          <summary class="breakdown__toggle">
+            <span>What's in this number</span>
+            <svg class="i breakdown__chev" data-i="chevronDown" aria-hidden="true"></svg>
+          </summary>
+          <div class="breakdown__body">
+            <div class="stacked-bar" id="stacked-bar" aria-hidden="true">
+              <span class="stacked-bar__seg stacked-bar__seg--flights" id="bar-flights"></span>
+              <span class="stacked-bar__seg stacked-bar__seg--legs" id="bar-legs"></span>
+              <span class="stacked-bar__seg stacked-bar__seg--hotels" id="bar-hotels"></span>
+              <span class="stacked-bar__seg stacked-bar__seg--daily" id="bar-daily"></span>
+            </div>
+            <ul class="breakdown__rows" id="breakdown-rows">
+              <li>
+                <span class="breakdown__name"><i class="bd-dot bd-dot--flights" aria-hidden="true"></i>Flights in and out</span>
+                <span class="breakdown__val" id="bd-flights">$1,180 to $1,320 est.</span>
+              </li>
+              <li>
+                <span class="breakdown__name"><i class="bd-dot bd-dot--legs" aria-hidden="true"></i>Intercity legs</span>
+                <span class="breakdown__val" id="bd-legs">$540 to $660 est.</span>
+              </li>
+              <li>
+                <span class="breakdown__name"><i class="bd-dot bd-dot--hotels" aria-hidden="true"></i>Hotels &amp; lodging</span>
+                <span class="breakdown__val" id="bd-hotels">$762 to $816 est.</span>
+              </li>
+              <li>
+                <span class="breakdown__name"><i class="bd-dot bd-dot--daily" aria-hidden="true"></i>Daily spend (food &amp; local)</span>
+                <span class="breakdown__val" id="bd-daily">$498 to $534 est.</span>
+              </li>
+            </ul>
+          </div>
+        </details>
+
+        <div class="delta-card__foot">
+          <button class="btn btn--outline btn--sm" type="button" id="reset-btn" disabled>
+            <svg class="i" data-i="rotateCcw" aria-hidden="true"></svg>
+            <span>Reset to original route</span>
+          </button>
+          <span class="delta-card__status" id="delta-status">Original route</span>
+        </div>
+      </section>
+
+      <section class="stops-sec" aria-labelledby="stops-h">
+        <div class="stops-sec__head">
+          <h2 id="stops-h">Stops in this route</h2>
+          <span class="stops-sec__count code" id="stops-count">5 of 5 active</span>
+        </div>
+        <ol class="stop-list" id="stop-list"></ol>
+        <p class="add-row" id="add-row" hidden></p>
+      </section>
+    </div>
+  </section>
+</main>
+
+<footer class="page">
+  <div class="foot">
+    <span class="foot__mark">Layover</span>
+    <span class="foot__demo">Demo data. Estimates are illustrative ranges, not live quotes.</span>
+  </div>
+</footer>
+
+<div class="menu" id="trip-menu" role="menu" aria-label="Switch trip" hidden></div>
+
+<div class="popover" id="bell-pop" role="dialog" aria-labelledby="bell-h" hidden>
+  <div class="popover__head">
+    <h2 id="bell-h">Notifications</h2>
+    <button class="btn btn--ghost btn--xs" type="button" id="mark-read">Mark all as read</button>
+  </div>
+  <ul class="notes" id="notes"></ul>
+</div>
+
+<div class="menu" id="me-menu" role="menu" aria-label="Your account" hidden>
+  <div class="menu__label" role="presentation"><span class="menu__strong">Jin</span><span>Member of Asia ’27</span></div>
+  <div class="menu__sep" role="separator"></div>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#profile" data-demo="your profile"><svg class="i" data-i="user" aria-hidden="true"></svg>Profile</a>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#notifications" data-demo="notification settings"><svg class="i" data-i="sliders" aria-hidden="true"></svg>Notification settings</a>
+  <div class="menu__sep" role="separator"></div>
+  <form method="post" action="/auth/sign-out" style="display:contents"><button type="submit" class="menu__item" role="menuitem" tabindex="-1" style="background:none;border:0;font:inherit;color:inherit;width:100%;text-align:left;cursor:pointer"><svg class="i" data-i="logout" aria-hidden="true"></svg>Sign out</button></form>
+</div>
+
+<div class="tooltip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/d3-array.min.js"></script>
+<script src="vendor/d3-geo.min.js"></script>
+<script src="vendor/topojson-client.min.js"></script>
+<script src="vendor/world-data.js"></script>
+<script src="vendor/flags-lite.js"></script>
+<script src="shared/trip-data.js"></script>
+<script src="shared/map.js"></script>
+<script src="shared/chrome.js"></script>
+<script src="lab.js"></script>
+<script src="prototype-facts.js"></script>
+<script src="prototype-variant-e.js"></script>
+<script src="lab-mount-e.js"></script>
+</body>
+</html>

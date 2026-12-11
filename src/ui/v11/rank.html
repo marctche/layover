@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rank your favourites for Asia ’27 on Layover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,100..700&family=Martian+Mono:wdth,wght@75..112.5,400..600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="rank.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<aside class="mock-layer" aria-label="Demo data notice">
+<div class="mock-left">
+  <p class="demo-tag" id="demo-tag"><span class="demo-tag__dot" aria-hidden="true"></span>Demo data</p>
+</div>
+</aside>
+
+<header class="nav" id="nav">
+  <nav class="nav__bar" aria-label="Trip">
+    <a class="nav__mark" href="home.html">Layover</a>
+    <span class="nav__sep" aria-hidden="true"></span>
+    <button class="nav__trip" type="button" id="trip-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="trip-menu">
+      <span>Asia ’27</span><svg class="i" data-i="chevrons" aria-hidden="true"></svg>
+      <span class="sr">, switch trip</span>
+    </button>
+    <ul class="nav__links">
+      <li><a class="nav__link" href="trip.html">Overview</a></li>
+      <li><a class="nav__link" href="trip.html#cities">Cities</a></li>
+      <li><a class="nav__link" href="routes.html">Routes</a></li>
+    </ul>
+    <div class="nav__end">
+      <button class="icon-btn" type="button" id="bell-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="bell-pop" aria-label="Notifications, 2 new">
+        <svg class="i" data-i="bell" aria-hidden="true"></svg><span class="icon-btn__dot" aria-hidden="true"></span>
+      </button>
+      <button class="nav__me" type="button" id="me-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="me-menu" aria-label="Your account, Jin">
+        <span class="avatar" style="--h:250" aria-hidden="true">J</span>
+      </button>
+    </div>
+  </nav>
+</header>
+
+<main id="main" class="page">
+  <div class="rank-wrap">
+    <header class="rank-head">
+      <a class="back-link" href="trip.html">
+        <svg class="i" data-i="arrowLeft" aria-hidden="true"></svg>
+        <span>Back to Asia ’27</span>
+      </a>
+      <div class="rank-head__title-row">
+        <h1>Rank your favourites</h1>
+        <span class="badge badge--accent">Step 1 of 3</span>
+      </div>
+      <p class="rank-head__copy">Put the cities you want most at the top.</p>
+    </header>
+
+    <section class="pinned" aria-labelledby="pinned-h">
+      <div class="pinned__head">
+        <h2 id="pinned-h">Already in the trip</h2>
+        <p class="pinned__note">In every route.</p>
+      </div>
+      <ul class="pinned__list" id="pinned-list"></ul>
+    </section>
+
+    <section class="board" aria-labelledby="board-h">
+      <div class="board__head">
+        <h2 id="board-h">Your ranking</h2>
+      </div>
+      <div class="sr" id="rank-live" aria-live="polite" aria-atomic="true"></div>
+      <div class="zones" id="zones"></div>
+    </section>
+
+    <div class="rank-actions">
+      <p class="rank-actions__status" id="rank-status">4 optional cities ranked</p>
+      <div class="rank-actions__btns">
+        <button class="btn btn--outline" type="button" id="reset-btn">
+          <svg class="i" data-i="rotateCcw" aria-hidden="true"></svg>
+          <span>Reset</span>
+        </button>
+        <button class="btn btn--primary" type="button" id="save-btn">
+          <svg class="i" data-i="check" aria-hidden="true"></svg>
+          <span>Save ranking</span>
+        </button>
+        <a class="btn btn--outline" href="routes.html">
+          <span>Continue to routes</span>
+          <svg class="i" data-i="arrow" aria-hidden="true"></svg>
+        </a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer class="page">
+  <div class="foot">
+    <span class="foot__mark">Layover</span>
+    <span class="foot__demo">Demo data. The people, dates and answers are made up.</span>
+  </div>
+</footer>
+
+<div class="menu" id="trip-menu" role="menu" aria-label="Switch trip" hidden></div>
+
+<div class="popover" id="bell-pop" role="dialog" aria-labelledby="bell-h" hidden>
+  <div class="popover__head">
+    <h2 id="bell-h">Notifications</h2>
+    <button class="btn btn--ghost btn--xs" type="button" id="mark-read">Mark all as read</button>
+  </div>
+  <ul class="notes" id="notes"></ul>
+</div>
+
+<div class="menu" id="me-menu" role="menu" aria-label="Your account" hidden>
+  <div class="menu__label" role="presentation"><span class="menu__strong">Jin</span><span>Member of Asia ’27</span></div>
+  <div class="menu__sep" role="separator"></div>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#profile" data-demo="your profile"><svg class="i" data-i="user" aria-hidden="true"></svg>Profile</a>
+  <a class="menu__item" role="menuitem" tabindex="-1" href="#notifications" data-demo="notification settings"><svg class="i" data-i="sliders" aria-hidden="true"></svg>Notification settings</a>
+  <div class="menu__sep" role="separator"></div>
+  <form method="post" action="/auth/sign-out" style="display:contents"><button type="submit" class="menu__item" role="menuitem" tabindex="-1" style="background:none;border:0;font:inherit;color:inherit;width:100%;text-align:left;cursor:pointer"><svg class="i" data-i="logout" aria-hidden="true"></svg>Sign out</button></form>
+</div>
+
+<div class="tooltip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="vendor/flags-lite.js"></script>
+<script src="shared/trip-data.js"></script>
+<script src="shared/chrome.js"></script>
+<script src="rank.js"></script>
+</body>
+</html>

@@ -2,7 +2,8 @@
 // mapping is unit tested without a database and the engine never sees a guessed value.
 import { createHash } from "node:crypto";
 import { money } from "@/domain/money/money";
-import type { CityCosts, Leg, LongHaulFare, PreferenceBoard, Quote, Traveler, TripInput } from "@/domain/trip/types";
+import type { CityCosts, PriceRange, Leg, LongHaulFare, PreferenceBoard, Quote, Traveler, TripInput } from "@/domain/trip/types";
+import type { CityCostRow, CostCategory } from "./pricing-store";
 import type {
   AnswerZone,
   DestinationConstraintRow,
@@ -16,13 +17,10 @@ import type {
 } from "./store";
 
 /** Bump when the engine's behaviour changes, so saved runs are not reused across versions. */
-export const ENGINE_VERSION = "2026-11-10.1";
+export const ENGINE_VERSION = "2026-12-11.4";
 
 /** The one home every traveler departs from. Per-member home airports are stored but not mapped yet. */
 export const HOME_ID = "home";
-
-/** Lodging and daily costs have no data source yet; they enter as zero, labelled synthetic. */
-export const CITY_COSTS_PROVIDER = "not-entered";
 
 /**
  * Everything the engine input is built from. There is deliberately no budget field:
@@ -39,6 +37,8 @@ export interface EngineSnapshot {
   fixedEvents: FixedEventRow[];
   preferences: PreferenceRow[];
   quotes: QuoteRow[];
+  /** Stored city costs the caller may see (shared rows and their own `mine` rows). */
+  cityCosts: CityCostRow[];
 }
 
 export type EngineInputIssue =
@@ -46,15 +46,40 @@ export type EngineInputIssue =
   | { code: "flexible_dates_unsupported"; message: string }
   | { code: "no_destinations"; message: string };
 
-export type QuoteExclusionReason = "expired" | "currency_mismatch" | "adults_not_one";
+export type QuoteExclusionReason = "expired" | "currency_mismatch" | "adults_not_one" | "superseded";
 
 export interface ExcludedQuote {
   quoteId: string;
   reason: QuoteExclusionReason;
 }
 
+export interface CityCostGap {
+  cityId: string;
+  category: CostCategory;
+}
+
+/** Which stored row fed a city's cost, for source labels and conversion notes on the pages. */
+export interface CityCostPick {
+  cityId: string;
+  category: CostCategory;
+  source: CityCostRow["source"];
+  fxRate: number | null;
+  fxDate: string | null;
+  stale: boolean;
+}
+
 export type EngineInputResult =
-  | { ok: true; input: TripInput; excludedQuotes: ExcludedQuote[] }
+  | {
+      ok: true;
+      input: TripInput;
+      excludedQuotes: ExcludedQuote[];
+      /** City costs with no usable stored row. A city missing either is left out of the input, so the engine reports it. */
+      missingCityCosts: CityCostGap[];
+      /** Costs that are used but past their expiry. */
+      staleCityCosts: CityCostGap[];
+      /** The row picked for every city and category that has one. */
+      cityCostPicks: CityCostPick[];
+    }
   | { ok: false; issues: EngineInputIssue[] };
 
 function dateIssues(trip: TripRow, c: TripConstraintsRow | null): EngineInputIssue[] {
@@ -112,8 +137,62 @@ function buildBoards(preferences: PreferenceRow[], acceptedIds: Set<string>): Pr
     .sort(byKey((b) => b.travelerId));
 }
 
-export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputResult {
+const SOURCE_RANK: Record<string, number> = { live: 0, estimate: 1, synthetic: 2 };
+
+const nightsBetween = (from: string, to: string): number => Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000));
+
+/**
+ * Picks one row per member for a city and category. Order: the viewer's own `mine` manual entry,
+ * the newest `shared` manual entry, then live, estimate, synthetic (newest first inside each).
+ * Other members' `mine` rows are skipped even if the caller handed them over. With no viewer
+ * (group-wide scenarios) no `mine` row counts at all.
+ */
+function pickCost(rows: CityCostRow[], viewerId: string | undefined, currency: string): CityCostRow | null {
+  const usable = rows.filter((r) => r.currency === currency && (r.scope === "shared" || (viewerId !== undefined && r.createdBy === viewerId)));
+  const newest = (a: CityCostRow, b: CityCostRow) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt);
+  const manual = usable.filter((r) => r.source === "manual");
+  const mine = manual.filter((r) => r.scope === "mine").sort(newest)[0];
+  if (mine) return mine;
+  const shared = manual.filter((r) => r.scope === "shared").sort(newest)[0];
+  if (shared) return shared;
+  return usable.filter((r) => r.source !== "manual").sort((a, b) => (SOURCE_RANK[a.source] ?? 9) - (SOURCE_RANK[b.source] ?? 9) || newest(a, b))[0] ?? null;
+}
+
+/** Travelers share rooms two to a room; an odd one out (a solo traveler, the third of three) takes a full room. */
+export const ROOM_SIZE = 2;
+
+/** Rooms a group of `travelers` needs. */
+export const roomsFor = (travelers: number): number => Math.ceil(Math.max(1, travelers) / ROOM_SIZE);
+
+/**
+ * Per-person amounts for one row. Daily spend rows are already per person per day. A machine lodging
+ * row is the nightly rate of one room, so a person pays that rate times the rooms the group needs,
+ * split over the group (1 traveler pays a full room, 2 pay half each, 3 take 2 rooms and pay two thirds each).
+ * A manual `mine` entry is what the member pays; a manual `shared` one is a group total split over every
+ * member. A manual lodging stay with known dates is spread over its nights.
+ */
+function costQuote(row: CityCostRow, memberCount: number, currency: string): { quote: Quote; range: PriceRange } {
+  let multiplier = 1;
+  let divisor = 1;
+  if (row.source === "manual") {
+    if (row.scope === "shared") divisor *= Math.max(1, memberCount);
+    if (row.category === "lodging" && row.pricedCheckIn && row.pricedCheckOut) divisor *= nightsBetween(row.pricedCheckIn, row.pricedCheckOut);
+  } else if (row.category === "lodging") {
+    multiplier = roomsFor(memberCount);
+    divisor = Math.max(1, memberCount);
+  }
+  const at = (minor: number) => money(Math.round((minor * multiplier) / divisor), currency);
+  const quote: Quote = { price: at(row.midMinor), source: row.source, fetchedAt: row.fetchedAt };
+  if (row.provider !== null) quote.provider = row.provider;
+  return { quote, range: { low: at(row.lowMinor), high: at(row.highMinor) } };
+}
+
+export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: string): EngineInputResult {
   const { trip, constraints } = snap;
+  // The coordinator never ranks, so any stored answers of theirs (from before that rule) carry no
+  // weight. Their must-visit flags are destination constraints and still apply.
+  const coordinatorIds = new Set(snap.members.filter((m) => m.role === "coordinator").map((m) => m.userId));
+  const preferences = snap.preferences.filter((p) => !coordinatorIds.has(p.userId));
   const issues = dateIssues(trip, constraints);
   // Suggestions are ratable but not plannable: only accepted cities and events reach the engine.
   const destinations = snap.destinations.filter(isAccepted);
@@ -144,12 +223,26 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
     .map((m) => ({ id: m.userId, name: m.displayName.trim() || "Traveler", home: HOME_ID }))
     .sort(byKey((t) => t.id));
 
+  // A refresh adds new machine rows beside the old ones. Per leg or fare, only the newest counts;
+  // manual rows are never superseded.
+  const quoteKey = (q: QuoteRow) => JSON.stringify([q.kind, q.mode, q.fromDestinationId, q.toDestinationId, q.returnFromDestinationId, q.scope, q.createdBy]);
+  const newestMachine = new Map<string, QuoteRow>();
+  for (const q of snap.quotes) {
+    if (q.source === "manual") continue;
+    const best = newestMachine.get(quoteKey(q));
+    if (!best || Date.parse(q.fetchedAt) > Date.parse(best.fetchedAt)) newestMachine.set(quoteKey(q), q);
+  }
+
   const excludedQuotes: ExcludedQuote[] = [];
   const legs: Leg[] = [];
   const longHaulFares: LongHaulFare[] = [];
   for (const q of snap.quotes) {
+    // A "mine" quote is private to its author: it prices only that member's own view, never a group route.
+    if (q.scope === "mine" && (viewerId === undefined || q.createdBy !== viewerId)) continue;
     const reason: QuoteExclusionReason | null =
-      q.expiresAt !== null && Date.parse(q.expiresAt) <= now.getTime()
+      q.source !== "manual" && newestMachine.get(quoteKey(q)) !== q
+        ? "superseded"
+        : q.expiresAt !== null && Date.parse(q.expiresAt) <= now.getTime()
         ? "expired"
         : q.currency !== currency
           ? "currency_mismatch"
@@ -182,12 +275,33 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
     }
   }
 
-  const zero = (): Quote => ({ price: money(0, currency), source: "synthetic", provider: CITY_COSTS_PROVIDER });
-  const cityCosts: CityCosts[] = cities.map((c) => ({
-    cityId: c.id,
-    lodgingPerPersonPerNight: zero(),
-    dailySpendPerPerson: zero(),
-  }));
+  const missingCityCosts: CityCostGap[] = [];
+  const staleCityCosts: CityCostGap[] = [];
+  const cityCosts: CityCosts[] = [];
+  const cityCostPicks: CityCostPick[] = [];
+  for (const c of cities) {
+    const picked = {} as Record<CostCategory, CityCostRow | null>;
+    for (const category of ["lodging", "daily_spend"] as const) {
+      picked[category] = pickCost(snap.cityCosts.filter((r) => r.destinationId === c.id && r.category === category), viewerId, currency);
+      if (!picked[category]) missingCityCosts.push({ cityId: c.id, category });
+      else if (picked[category]!.expiresAt !== null && Date.parse(picked[category]!.expiresAt!) <= now.getTime()) staleCityCosts.push({ cityId: c.id, category });
+      const row = picked[category];
+      if (row) {
+        const stale = row.expiresAt !== null && Date.parse(row.expiresAt) <= now.getTime();
+        cityCostPicks.push({ cityId: c.id, category, source: row.source, fxRate: row.fxRate, fxDate: row.fxDate, stale });
+      }
+    }
+    if (!picked.lodging || !picked.daily_spend) continue;
+    const lodging = costQuote(picked.lodging, snap.members.length, currency);
+    const daily = costQuote(picked.daily_spend, snap.members.length, currency);
+    cityCosts.push({
+      cityId: c.id,
+      lodgingPerPersonPerNight: lodging.quote,
+      dailySpendPerPerson: daily.quote,
+      lodgingRange: lodging.range,
+      dailySpendRange: daily.range,
+    });
+  }
 
   const input: TripInput = {
     currency,
@@ -201,7 +315,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
     fixedEvents: fixedEvents
       .map((e) => ({ id: e.id, cityId: e.destinationId, startDate: e.startDate, endDate: e.endDate, label: e.label }))
       .sort(byKey((e) => e.id)),
-    preferences: snap.preferences
+    preferences: preferences
       .filter((p): p is PreferenceRow & { score: number } => p.score !== null && cities.some((c) => c.id === p.destinationId))
       .map((p) => ({ travelerId: p.userId, cityId: p.destinationId, score: p.score as -2 | -1 | 0 | 1 | 2 }))
       .sort(byKey((p) => JSON.stringify([p.travelerId, p.cityId]))),
@@ -211,7 +325,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
   // must-visit flags, so an accepted city can still be dropped but a must-visit one cannot.
   input.accepted = cities.map((c) => c.id);
   const acceptedIds = new Set(input.accepted);
-  const boards = buildBoards(snap.preferences, acceptedIds);
+  const boards = buildBoards(preferences, acceptedIds);
   if (boards.length > 0) input.preferenceBoards = boards;
   const mustVisit = snap.destinationConstraints
     .filter((d) => d.mustInclude && acceptedIds.has(d.destinationId))
@@ -230,7 +344,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date): EngineInputRe
   // approximate window and length, per-member home airports and the departure airport
   // label, and budget flexibility (budgets themselves are never loaded, see EngineSnapshot).
   excludedQuotes.sort(byKey((e) => e.quoteId));
-  return { ok: true, input, excludedQuotes };
+  return { ok: true, input, excludedQuotes, missingCityCosts, staleCityCosts, cityCostPicks };
 }
 
 /** Recursively sorts object keys so equal inputs always serialise identically. */

@@ -4,13 +4,13 @@ import {
   addFixedEvent,
   addManualQuote,
   removeFixedEvent,
-  removeQuote,
   setDestinationConstraint,
   setMyAvailability,
   setTripConstraints,
   setTripDates,
 } from "./constraints";
 import { ServiceError } from "./errors";
+import type { PricingStore } from "./pricing-store";
 import { listScenarios, runScenario } from "./scenarios";
 import type { PlanningStore, QuoteRow, Role, ScenarioRow, Store } from "./store";
 
@@ -52,6 +52,7 @@ function fake(userId: string | null, over: Record<string, unknown> = {}): Fake {
     listAvailability: async () => [],
     setMyAvailability: vi.fn(async () => {}),
     listQuotes: async () => [],
+    listCityCosts: async () => [],
     insertManualQuote: vi.fn(async (q: Record<string, unknown>) => quoteRow(q)),
     deleteQuote: vi.fn(async () => true),
     listScenarios: async () => scenarios,
@@ -68,7 +69,7 @@ function fake(userId: string | null, over: Record<string, unknown> = {}): Fake {
 
 type MockKeys = "insertManualQuote" | "insertScenario" | "findScenario" | "getBudget" | "setTripDates" | "upsertTripConstraints" | "upsertDestinationConstraint" | "insertFixedEvent" | "deleteFixedEvent" | "deleteQuote" | "setMyAvailability";
 
-type Fake = Omit<Store & PlanningStore, MockKeys> & Record<MockKeys, Mock>;
+type Fake = Omit<Store & PlanningStore & Pick<PricingStore, "listCityCosts">, MockKeys> & Record<MockKeys, Mock>;
 
 const code = async (p: Promise<unknown>) => {
   const e = await p.then(() => null, (x: unknown) => x);
@@ -84,8 +85,6 @@ describe("coordinator-only writes", () => {
     ["setDestinationConstraint", (s) => setDestinationConstraint(s, { tripId, destinationId: tokyo })],
     ["addFixedEvent", (s) => addFixedEvent(s, { tripId, destinationId: tokyo, label: "x", startDate: "2027-03-02", endDate: "2027-03-03" })],
     ["removeFixedEvent", (s) => removeFixedEvent(s, { tripId, eventId: randomUUID() })],
-    ["addManualQuote", (s) => addManualQuote(s, legInput)],
-    ["removeQuote", (s) => removeQuote(s, { tripId, quoteId: randomUUID() })],
   ];
 
   for (const [name, call] of writes) {
@@ -96,7 +95,7 @@ describe("coordinator-only writes", () => {
       expect(await code(call(fake(null)))).toBe("unauthenticated");
       expect(await code(call(fake(alice)))).toBeNull();
       // Nothing reached the store for the member.
-      for (const fn of [member.setTripDates, member.upsertTripConstraints, member.upsertDestinationConstraint, member.insertFixedEvent, member.deleteFixedEvent, member.insertManualQuote, member.deleteQuote]) {
+      for (const fn of [member.setTripDates, member.upsertTripConstraints, member.upsertDestinationConstraint, member.insertFixedEvent, member.deleteFixedEvent]) {
         expect(fn).not.toHaveBeenCalled();
       }
     });

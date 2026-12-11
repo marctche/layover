@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { generateRouteOptions } from "@/domain";
 import { HOME_ID, buildEngineInput, hashEngineInput, type EngineSnapshot } from "./engine-input";
+import type { CityCostRow } from "./pricing-store";
 import type { QuoteRow } from "./store";
 
 const NOW = new Date("2026-11-10T12:00:00Z");
@@ -27,12 +28,45 @@ function quote(over: Partial<QuoteRow> = {}): QuoteRow {
     currency: "USD",
     adults: 1,
     source: "manual",
+    scope: "shared",
     provider: null,
     fetchedAt: "2026-11-09T00:00:00Z",
     expiresAt: null,
     createdBy: alice,
     ...over,
   };
+}
+
+function cost(over: Partial<CityCostRow> = {}): CityCostRow {
+  return {
+    id: randomUUID(),
+    destinationId: tokyo,
+    category: "lodging",
+    // A machine lodging row is the nightly rate of one room; with two members each pays half.
+    lowMinor: 8000,
+    midMinor: 12000,
+    highMinor: 18000,
+    currency: "USD",
+    source: "live",
+    provider: "serpapi_google_hotels",
+    scope: "shared",
+    pricedCheckIn: null,
+    pricedCheckOut: null,
+    fxRate: null,
+    fxDate: null,
+    fetchedAt: "2026-11-09T00:00:00Z",
+    expiresAt: "2026-11-12T00:00:00Z",
+    createdBy: null,
+    ...over,
+  };
+}
+
+/** Both categories for the given cities, so the engine has a complete input. */
+function fullCosts(cities = [tokyo, seoul]): CityCostRow[] {
+  return cities.flatMap((d) => [
+    cost({ destinationId: d, category: "lodging" }),
+    cost({ destinationId: d, category: "daily_spend", lowMinor: 2000, midMinor: 3000, highMinor: 5000, source: "estimate", provider: "claude" }),
+  ]);
 }
 
 function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
@@ -45,7 +79,7 @@ function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
       status: "planning",
       groupTargetMinor: null,
       baseCurrency: "USD",
-      stage: "suggest_and_rate",
+      stage: "rank_cities",
     },
     constraints: null,
     members: [
@@ -63,12 +97,13 @@ function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
       { destinationId: seoul, userId: alice, score: 1 },
     ],
     quotes: [],
+    cityCosts: fullCosts(),
     ...over,
   };
 }
 
-const ok = (snap: EngineSnapshot) => {
-  const r = buildEngineInput(snap, NOW);
+const ok = (snap: EngineSnapshot, viewerId?: string) => {
+  const r = buildEngineInput(snap, NOW, viewerId);
   if (!r.ok) throw new Error(JSON.stringify(r.issues));
   return r;
 };
@@ -171,10 +206,51 @@ describe("buildEngineInput mapping", () => {
       }),
     );
     expect(input.fixedEvents).toEqual([{ id: eventId, cityId: hk, startDate: "2027-03-05", endDate: "2027-03-07", label: "Sevens" }]);
-    expect(input.preferences).toEqual([
-      { travelerId: alice, cityId: seoul, score: 1 },
-      { travelerId: bob, cityId: tokyo, score: 2 },
-    ]);
+    // Alice is the coordinator: her answer does not reach the engine.
+    expect(input.preferences).toEqual([{ travelerId: bob, cityId: tokyo, score: 2 }]);
+  });
+
+  it("drops the coordinator's answers from boards and scores, and keeps their must-visit flag", () => {
+    const { input } = ok(
+      snapshot({
+        destinations: [
+          { id: seoul, name: "Seoul", suggestedBy: alice, status: "accepted" },
+          { id: tokyo, name: "Tokyo", suggestedBy: alice, status: "accepted" },
+        ],
+        destinationConstraints: [{ destinationId: seoul, minNights: 2, maxNights: null, mustInclude: true, lockPosition: null }],
+        preferences: [
+          { destinationId: seoul, userId: alice, score: 2, zone: "love_it", rankOrder: 0 },
+          { destinationId: tokyo, userId: alice, score: null, zone: "pass", rankOrder: 0 },
+          { destinationId: tokyo, userId: bob, score: null, zone: "love_it", rankOrder: 0 },
+        ],
+      }),
+    );
+    expect(input.preferences).toEqual([]);
+    expect(input.preferenceBoards).toEqual([{ travelerId: bob, loveIt: [tokyo], sure: [], pass: [] }]);
+    expect(input.mustInclude).toEqual([seoul]);
+  });
+
+  it("with no member answers (voting skipped) there are no boards and every city weighs the same", () => {
+    const quotes = [
+      quote({ fromDestinationId: null, toDestinationId: tokyo }),
+      quote({ fromDestinationId: null, toDestinationId: seoul }),
+      quote({ fromDestinationId: tokyo, toDestinationId: null }),
+      quote({ fromDestinationId: seoul, toDestinationId: null }),
+      quote({ fromDestinationId: tokyo, toDestinationId: seoul }),
+      quote({ fromDestinationId: seoul, toDestinationId: tokyo }),
+    ];
+    const none = ok(snapshot({ quotes, preferences: [] })).input;
+    const coordinatorOnly = ok(
+      snapshot({ quotes, preferences: [{ destinationId: seoul, userId: alice, score: null, zone: "love_it", rankOrder: 0 }] }),
+    ).input;
+    expect(none.preferenceBoards).toBeUndefined();
+    expect(none.preferences).toEqual([]);
+    expect(hashEngineInput(coordinatorOnly)).toBe(hashEngineInput(none));
+    const result = generateRouteOptions(none);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.alternatives.length).toBeGreaterThan(0);
+    for (const a of result.alternatives) expect(a.route.metrics.satisfaction).toBe(0);
   });
 
   it("makes travelers from members, all sharing one home", () => {
@@ -183,17 +259,6 @@ describe("buildEngineInput mapping", () => {
       { id: alice, name: "Alice", home: HOME_ID },
       { id: bob, name: "Bob", home: HOME_ID },
     ]);
-  });
-
-  it("enters lodging and daily costs as zero synthetic, never live", () => {
-    const { input } = ok(snapshot());
-    expect(input.cityCosts).toHaveLength(2);
-    for (const c of input.cityCosts) {
-      for (const q of [c.lodgingPerPersonPerNight, c.dailySpendPerPerson]) {
-        expect(q.source).toBe("synthetic");
-        expect(q.price.amountMinor).toBe(0);
-      }
-    }
   });
 
   it("maps city legs, home legs and long-haul fares with their source metadata", () => {
@@ -239,6 +304,155 @@ describe("buildEngineInput mapping", () => {
   });
 });
 
+const costsFor = (snap: EngineSnapshot, viewerId?: string) => {
+  const r = buildEngineInput(snap, NOW, viewerId);
+  if (!r.ok) throw new Error(JSON.stringify(r.issues));
+  return r;
+};
+const tokyoCosts = (snap: EngineSnapshot, viewerId?: string) =>
+  costsFor(snap, viewerId).input.cityCosts.find((c) => c.cityId === tokyo)!;
+const withTokyo = (rows: CityCostRow[]) => snapshot({ cityCosts: [...fullCosts([seoul]), ...rows, ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
+
+describe("lodging scales with group size", () => {
+  const member = (n: number) => ({ userId: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, role: "member" as const, displayName: `M${n}`, homeAirport: null });
+  const perPerson = (travelers: number, rate = 12000) => {
+    const base = snapshot();
+    const members = Array.from({ length: travelers }, (_, i) => member(i + 1));
+    const c = tokyoCosts({ ...base, members, cityCosts: [cost({ lowMinor: rate, midMinor: rate, highMinor: rate }), ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
+    return c.lodgingPerPersonPerNight.price.amountMinor;
+  };
+
+  it("a solo traveler pays the full room, two split it, three take two rooms, four take two rooms", () => {
+    expect(perPerson(1)).toBe(12000);
+    expect(perPerson(2)).toBe(6000);
+    expect(perPerson(3)).toBe(8000);
+    expect(perPerson(4)).toBe(6000);
+  });
+
+  it("scales the range with the same rule and leaves daily spend per person", () => {
+    const members = [member(1), member(2), member(3)];
+    const c = tokyoCosts({ ...snapshot(), members, cityCosts: [cost(), ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
+    expect(c.lodgingRange).toEqual({ low: { amountMinor: 5333, currency: "USD" }, high: { amountMinor: 12000, currency: "USD" } });
+    expect(c.dailySpendPerPerson.price.amountMinor).toBe(3000);
+  });
+
+  it("leaves manual lodging entries as they are", () => {
+    const manual = cost({ source: "manual", provider: null, scope: "mine", createdBy: alice, lowMinor: 5000, midMinor: 5000, highMinor: 5000, expiresAt: null });
+    const members = [member(1), member(2), member(3)];
+    const c = tokyoCosts({ ...snapshot(), members, cityCosts: [manual, ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] }, alice);
+    expect(c.lodgingPerPersonPerNight.price.amountMinor).toBe(5000);
+  });
+});
+
+describe("stored city costs (seam 2)", () => {
+  it("feeds the mid tier to the engine and carries low and high as ranges", () => {
+    const c = tokyoCosts(snapshot());
+    expect(c.lodgingPerPersonPerNight).toMatchObject({ price: { amountMinor: 6000, currency: "USD" }, source: "live", provider: "serpapi_google_hotels" });
+    expect(c.lodgingRange).toEqual({ low: { amountMinor: 4000, currency: "USD" }, high: { amountMinor: 9000, currency: "USD" } });
+    expect(c.dailySpendPerPerson).toMatchObject({ price: { amountMinor: 3000 }, source: "estimate" });
+    expect(c.dailySpendRange?.high.amountMinor).toBe(5000);
+  });
+
+  it("reports a city with no stored row as missing, never as zero", () => {
+    const r = costsFor(snapshot({ cityCosts: fullCosts([seoul]) }));
+    expect(r.input.cityCosts.map((c) => c.cityId)).toEqual([seoul]);
+    expect(r.missingCityCosts).toEqual([
+      { cityId: tokyo, category: "lodging" },
+      { cityId: tokyo, category: "daily_spend" },
+    ]);
+    expect(generateRouteOptions(r.input).ok).toBe(false);
+  });
+
+  it("reports only the missing category when the other exists", () => {
+    const r = costsFor(snapshot({ cityCosts: fullCosts([seoul]).concat(fullCosts([tokyo]).filter((x) => x.category === "lodging")) }));
+    expect(r.missingCityCosts).toEqual([{ cityId: tokyo, category: "daily_spend" }]);
+    expect(r.input.cityCosts.map((c) => c.cityId)).toEqual([seoul]);
+  });
+
+  it("prefers live over estimate over synthetic, and the newest within a source", () => {
+    const rows = [
+      cost({ source: "synthetic", midMinor: 2, lowMinor: 2, highMinor: 2 }),
+      cost({ source: "estimate", midMinor: 4, lowMinor: 4, highMinor: 4 }),
+      cost({ source: "live", midMinor: 6, lowMinor: 6, highMinor: 6, fetchedAt: "2026-11-01T00:00:00Z" }),
+      cost({ source: "live", midMinor: 8, lowMinor: 8, highMinor: 8, fetchedAt: "2026-11-08T00:00:00Z" }),
+    ];
+    expect(tokyoCosts(withTokyo(rows)).lodgingPerPersonPerNight.price.amountMinor).toBe(4);
+    expect(tokyoCosts(withTokyo(rows.slice(0, 2))).lodgingPerPersonPerNight.source).toBe("estimate");
+  });
+
+  it("lets the viewer's own mine entry beat a shared manual entry, which beats live", () => {
+    const manual = (over: Partial<CityCostRow>) =>
+      cost({ source: "manual", provider: null, createdBy: alice, lowMinor: 10000, midMinor: 10000, highMinor: 10000, ...over });
+    const rows = [cost(), manual({ scope: "shared", createdBy: bob, midMinor: 8000, lowMinor: 8000, highMinor: 8000 })];
+    // shared 8000 total over 2 members, one night by default
+    expect(tokyoCosts(withTokyo(rows), alice).lodgingPerPersonPerNight).toMatchObject({ price: { amountMinor: 4000 }, source: "manual" });
+    const mine = manual({ scope: "mine", createdBy: alice, midMinor: 2500, lowMinor: 2500, highMinor: 2500 });
+    expect(tokyoCosts(withTokyo([...rows, mine]), alice).lodgingPerPersonPerNight.price.amountMinor).toBe(2500);
+  });
+
+  it("takes the newest shared manual entry when several exist", () => {
+    const m = (amt: number, at: string) =>
+      cost({ source: "manual", provider: null, createdBy: bob, lowMinor: amt, midMinor: amt, highMinor: amt, fetchedAt: at, expiresAt: null });
+    const rows = [m(2000, "2026-11-01T00:00:00Z"), m(6000, "2026-11-05T00:00:00Z")];
+    expect(tokyoCosts(withTokyo(rows), alice).lodgingPerPersonPerNight.price.amountMinor).toBe(3000);
+  });
+
+  it("divides a shared total by the member count, and by nights when the stay dates are known", () => {
+    const row = cost({ source: "manual", provider: null, createdBy: bob, lowMinor: 60000, midMinor: 60000, highMinor: 60000, pricedCheckIn: "2027-03-01", pricedCheckOut: "2027-03-04", expiresAt: null });
+    // 60000 / 2 members / 3 nights
+    const c = tokyoCosts(withTokyo([row]), alice);
+    expect(c.lodgingPerPersonPerNight.price.amountMinor).toBe(10000);
+    expect(c.lodgingRange?.low.amountMinor).toBe(10000);
+  });
+
+  it("recomputes the shared split when membership changes", () => {
+    const row = cost({ source: "manual", provider: null, createdBy: bob, lowMinor: 12000, midMinor: 12000, highMinor: 12000, expiresAt: null });
+    const two = snapshot({ cityCosts: withTokyo([row]).cityCosts });
+    const three = snapshot({
+      cityCosts: two.cityCosts,
+      members: [...two.members, { userId: "00000000-0000-4000-8000-00000000000c", role: "member", displayName: "Cy", homeAirport: null }],
+    });
+    expect(tokyoCosts(two, alice).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
+    expect(tokyoCosts(three, alice).lodgingPerPersonPerNight.price.amountMinor).toBe(4000);
+  });
+
+  it("never lets another member's mine entry affect the viewer, or anyone with no viewer", () => {
+    const bobMine = cost({ source: "manual", provider: null, scope: "mine", createdBy: bob, lowMinor: 1, midMinor: 1, highMinor: 1, expiresAt: null });
+    const snap = withTokyo([cost(), bobMine]);
+    expect(tokyoCosts(snap, alice).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
+    expect(tokyoCosts(snap).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
+    expect(tokyoCosts(snap, bob).lodgingPerPersonPerNight.price.amountMinor).toBe(1);
+  });
+
+  it("never prices a route with another member's mine leg quote, or with any when there is no viewer", () => {
+    const bobLeg = quote({ scope: "mine", createdBy: bob, fromDestinationId: tokyo, toDestinationId: seoul, amountMinor: 1 });
+    const snap = snapshot({ quotes: [bobLeg] });
+    const prices = (viewer?: string) => ok(snap, viewer).input.legs.map((l) => l.pricePerPerson.price.amountMinor);
+    expect(prices()).toEqual([]);
+    expect(prices(alice)).toEqual([]);
+    expect(prices(bob)).toEqual([1]);
+  });
+
+  it("keeps a stale row but flags it", () => {
+    const r = costsFor(snapshot({ cityCosts: withTokyo([cost({ expiresAt: "2026-11-10T12:00:00Z" })]).cityCosts }));
+    expect(r.staleCityCosts).toEqual([{ cityId: tokyo, category: "lodging" }]);
+    expect(r.input.cityCosts.find((c) => c.cityId === tokyo)?.lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
+  });
+
+  it("ignores rows in another currency and rows for cities that are not planned", () => {
+    const eur = cost({ currency: "EUR", midMinor: 1, lowMinor: 1, highMinor: 1, fetchedAt: "2026-11-09T12:00:00Z" });
+    const other = cost({ destinationId: randomUUID() });
+    const snap = withTokyo([cost(), eur, other]);
+    expect(tokyoCosts(snap).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
+  });
+
+  it("changes the hash when a stored cost changes", () => {
+    const a = hashEngineInput(costsFor(snapshot()).input);
+    const b = hashEngineInput(costsFor(snapshot({ cityCosts: withTokyo([cost({ midMinor: 6500, highMinor: 9000 })]).cityCosts })).input);
+    expect(a).not.toBe(b);
+  });
+});
+
 describe("quote filtering", () => {
   const reasons = (quotes: QuoteRow[]) =>
     ok(snapshot({ quotes })).excludedQuotes.map((e) => [e.quoteId, e.reason]);
@@ -274,6 +488,23 @@ describe("quote filtering", () => {
     const r = ok(snapshot({ quotes: [good, bad] }));
     expect(r.input.legs).toHaveLength(1);
     expect(r.excludedQuotes).toEqual([{ quoteId: bad.id, reason: "currency_mismatch" }]);
+  });
+});
+
+describe("refreshed machine quotes", () => {
+  it("uses only the newest live quote for a leg and reports the older one as superseded", () => {
+    const old = quote({ source: "live", amountMinor: 20000, fetchedAt: "2026-11-09T00:00:00Z" });
+    const fresh = quote({ source: "live", amountMinor: 26000, fetchedAt: "2026-11-09T12:00:00Z" });
+    const r = ok(snapshot({ quotes: [fresh, old] }));
+    expect(r.input.legs.map((l) => l.pricePerPerson.price.amountMinor)).toEqual([26000]);
+    expect(r.excludedQuotes).toEqual([{ quoteId: old.id, reason: "superseded" }]);
+  });
+
+  it("never supersedes a manual quote, and keeps live quotes for different legs", () => {
+    const manual = quote({ source: "manual" });
+    const live = quote({ source: "live", fetchedAt: "2026-11-09T12:00:00Z" });
+    const other = quote({ source: "live", fromDestinationId: seoul, toDestinationId: tokyo });
+    expect(ok(snapshot({ quotes: [manual, live, other] })).input.legs).toHaveLength(3);
   });
 });
 

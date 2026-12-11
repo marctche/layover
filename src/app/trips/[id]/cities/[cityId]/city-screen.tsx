@@ -2,20 +2,22 @@ import Link from "next/link";
 import { Toaster } from "sonner";
 import { AppNav } from "@/components/app-nav";
 import { FlagStamp, StampDefs } from "@/components/flag-stamp";
-import type { CityDetailView, TripWorkspaceView } from "@/server";
+import { formatMoney } from "@/domain/money/money";
+import type { CityDetailView, ManualPriceEntry, TripWorkspaceView } from "@/server";
 import { AnswerBar } from "../../_components/cities-section";
 import { EventForm } from "./event-form";
+import { PriceForm, RemovePriceButton } from "./price-form";
 
 const LABEL = { love_it: "Love it", sure: "Sure", pass: "Pass" } as const;
 
-export function CityScreen({ detail, workspace, trips, initials }: { detail: CityDetailView; workspace: TripWorkspaceView; trips: { id: string; name: string }[]; initials: string }) {
+export function CityScreen({ detail, workspace, prices, trips, initials }: { detail: CityDetailView; workspace: TripWorkspaceView; prices: ManualPriceEntry[]; trips: { id: string; name: string }[]; initials: string }) {
   const { city } = detail;
   const code = city.countryCode;
   return (
     <>
       <StampDefs />
       <Toaster position="bottom-center" />
-      <AppNav trips={trips} current={{ id: detail.tripId, name: detail.tripName }} active="cities" notifications={workspace.notifications} initials={initials} rankLocked={workspace.stage === "suggest_and_rate"} routesLocked />
+      <AppNav trips={trips} current={{ id: detail.tripId, name: detail.tripName }} active="cities" notifications={workspace.notifications} initials={initials} routesLocked={!(workspace.readyForRoutes || workspace.stage === "compare_routes" || workspace.stage === "approved")} />
       <main className="page pb-24 pt-28">
         <div className="mx-auto max-w-[820px]">
           <Link href={`/trips/${detail.tripId}#cities`} className="text-ink-muted hover:text-ink">← Back to {detail.tripName}</Link>
@@ -70,6 +72,30 @@ export function CityScreen({ detail, workspace, trips, initials }: { detail: Cit
             {workspace.trip.startDate && workspace.trip.endDate ? (
               <EventForm tripId={detail.tripId} destinationId={city.id} isCoordinator={detail.viewerRole === "coordinator"} min={workspace.trip.startDate} max={prevDay(workspace.trip.endDate)} />
             ) : null}
+          </section>
+
+          <section className="mt-8 border-t border-hairline pt-6" aria-labelledby="price-h">
+            <h2 id="price-h" className="text-lg" style={{ fontStretch: "108%" }}>Prices you found</h2>
+            {prices.length === 0 ? <p className="mt-2 text-ink-2">None yet. Until someone adds one, the plan uses estimates.</p> : (
+              <ul className="hairlines mt-3 border-y border-hairline">
+                {prices.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center gap-3 py-3">
+                    <span className="font-medium">{formatMoney({ amountMinor: p.amountMinor, currency: p.currency })}</span>
+                    <span>{p.category === "lodging" ? "Hotel" : "Per day"}</span>
+                    {p.scope === "mine" ? <span className="badge">Only you</span> : <span className="text-ink-muted">Added by {p.authorName} on {p.addedAt.slice(0, 10)}</span>}
+                    {p.checkIn && p.checkOut ? <span className="mono text-xs text-ink-muted">{p.checkIn} to {p.checkOut}</span> : null}
+                    {p.canRemove ? <RemovePriceButton tripId={detail.tripId} costId={p.id} /> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <PriceForm
+              tripId={detail.tripId}
+              destinationId={city.id}
+              currency={workspace.trip.baseCurrency}
+              min={workspace.trip.startDate}
+              max={workspace.trip.endDate}
+            />
           </section>
 
           <section className="mt-8 border-t border-hairline pt-6" aria-labelledby="route-h">

@@ -20,9 +20,31 @@ describe("allocateNights", () => {
     });
   });
 
-  it("gives spare nights to the highest-weight city first, ties by position", () => {
+  it("splits spare nights evenly when weights are equal", () => {
+    const r = allocateNights([city("a", 1), city("b", 1), city("c", 1)], 10, []);
+    expect(r).toEqual({ ok: true, nights: [4, 3, 3] });
+  });
+
+  it("gives the higher-weight cities more nights", () => {
     const r = allocateNights([city("a", 1, 5), city("b", 1, 9), city("c", 1, 9)], 6, []);
-    expect(r).toEqual({ ok: true, nights: [1, 4, 1] });
+    expect(r).toEqual({ ok: true, nights: [1, 3, 2] });
+    const hi = allocateNights([city("a", 1, 0), city("b", 1, 6)], 8, []);
+    expect(hi.ok && hi.nights[1]! > hi.nights[0]!).toBe(true);
+  });
+
+  it("does not depend on route position", () => {
+    const x = allocateNights([city("a", 1), city("b", 1), city("c", 1)], 8, []);
+    const y = allocateNights([city("c", 1), city("a", 1), city("b", 1)], 8, []);
+    expect(x.ok && y.ok).toBe(true);
+    if (!x.ok || !y.ok) return;
+    expect(x.nights[0]).toBe(y.nights[1]); // a
+    expect(x.nights[1]).toBe(y.nights[2]); // b
+    expect(x.nights[2]).toBe(y.nights[0]); // c
+  });
+
+  it("stops at a city's maximum and passes the spare to the others", () => {
+    const r = allocateNights([city("a", 1, 0, 2), city("b", 1), city("c", 1)], 10, []);
+    expect(r).toEqual({ ok: true, nights: [2, 4, 4] });
   });
 
   it("covers a fixed event", () => {
@@ -39,9 +61,13 @@ describe("allocateNights", () => {
     const order = [city("a", 1), city("b", 1, 10), city("c", 1)];
     const event = [{ cityId: "c", firstNight: 3, lastNight: 3 }];
     // Minimums put c on night 2 only. b has the top weight and takes a spare night, but
-    // only one: a second would push c past night 3.
+    // a second would push c past night 3, so the other spare night goes to a or c.
     const r = allocateNights(order, 5, event);
-    expect(r).toEqual({ ok: true, nights: [1, 2, 2] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.nights[1]).toBe(2);
+    expect(r.nights[0]! + r.nights[1]!).toBeLessThanOrEqual(3);
+    expect(r.nights.reduce((a, b) => a + b, 0)).toBe(5);
   });
 
   it("spans multi-night events", () => {

@@ -17,6 +17,7 @@ export { buildEngineInput, hashEngineInput, ENGINE_VERSION } from "./engine-inpu
 export {
   acceptSuggestion,
   advanceTripStage,
+  reopenVoting,
   createTripSetup,
   dismissSuggestion,
   proposeFixedEvent,
@@ -41,6 +42,19 @@ export {
   type NotificationItem,
   type TripWorkspaceView,
 } from "./workspace-views";
+export {
+  applyLabAsk,
+  getLabView,
+  getRoutesView,
+  type LabCity,
+  type LabOutcome,
+  type LabPageView,
+  type LabSuggestion,
+  type PageChrome,
+  type RouteView,
+  type RoutesAvailability,
+  type RoutesPageView,
+} from "./routes-view";
 export { suggestDestination, setPreference, setOwnBudgetAmount, getMemberBands } from "./planning";
 export {
   completeSignIn,
@@ -62,10 +76,12 @@ export {
   pendingInviteCookie,
   redeemPendingInvite,
   resolveInviteConfirmation,
+  resolvePostSignIn,
   type ConfirmationState,
   type RedeemResult,
 } from "./pending-invite";
 export { isPublicPath, joinTokenFromPath, signInRedirect } from "./proxy-rules";
-export { createRequestServices } from "./supabase-store";
+export { createRequestServices, type RequestStore } from "./supabase-store";
 export type { Services } from "./workspace";
 export type { Store, AuthGateway, InvitePreview, TripSummary, TripStage, AnswerZone } from "./store";
+export { addCityCost, tripAmountToMinor, getCityPrices, removeCityCost, DEFAULT_COST_SCOPE, type ManualPriceEntry } from "./member-prices";

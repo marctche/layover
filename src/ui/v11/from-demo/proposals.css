@@ -1,0 +1,3 @@
+/* PARKED, NOT WIRED. Styles for proposals.js. Loads after trip.css. */
+.prop-actions{display:flex;gap:6px;flex-wrap:wrap}
+.prop-wait{font-size:var(--t-sm,13px);color:var(--muted-fg,#666)}

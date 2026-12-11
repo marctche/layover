@@ -29,10 +29,11 @@ interface Reach {
  *
  * Feasibility is a DP over (position, nights used) in which a stay starting at
  * night s with n nights must cover every event of that city. Spare nights are
- * then handed out greedily: cities in descending group weight (ties by city id, so
- * the result does not depend on route position) each take the largest stay that still leaves the rest feasible, and
- * are then pinned. Because the oracle is exact, a valid allocation is always
- * found when one exists.
+ * then handed out one night at a time to the city with the highest weight per night
+ * held so far (ties by city id, so the result does not depend on route position),
+ * skipping cities at their maximum or where the night would make the rest infeasible.
+ * Equal weights therefore split evenly. Because the oracle is exact, a valid
+ * allocation is always found when one exists.
  */
 export function allocateNights(
   order: readonly AllocationCity[],
@@ -79,30 +80,41 @@ export function allocateNights(
     return { forward, backward };
   };
 
-  let r = reach();
+  const r = reach();
   if (!must(must(r.backward[0], "backward row")[0], "cell")) return { ok: false };
 
-  const priority = order
-    .map((c, i) => ({ i, id: c.id, w: c.weight }))
-    .sort((a, b) => b.w - a.w || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  // Spare nights go out one at a time to the city with the best weight per night held so
+  // far (weights shifted to be positive; ties by city id, so route position never matters).
+  // Floors (lo) are the nights already handed out; the exact reach DP says whether one more
+  // night for a city still leaves a full allocation.
+  const minW = Math.min(...order.map((c) => c.weight));
+  const w = order.map((c) => c.weight - minW + 1);
+  const hi0 = [...hi];
+  const rank = order
+    .map((c, i) => ({ i, id: c.id }))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((x) => x.i);
-
-  for (const p of priority) {
-    const fwd = must(r.forward[p], "forward row");
-    const bwd = must(r.backward[p + 1], "backward row");
-    let best = -1;
-    for (let s = 0; s <= totalNights; s++) {
-      if (!fwd[s]) continue;
-      for (let n = Math.min(must(hi[p], "hi"), totalNights - s); n >= must(lo[p], "lo"); n--) {
-        if (covers(p, s, n) && bwd[s + n]) {
-          best = Math.max(best, n);
-          break;
-        }
+  let used = lo.reduce((a, b) => a + b, 0);
+  while (used < totalNights) {
+    const candidates = rank
+      .filter((p) => must(lo[p], "lo") < must(hi0[p], "hi"))
+      .sort((a, b) => {
+        // w[a]/held[a] > w[b]/held[b], held floored at 1; stable sort keeps id order on ties.
+        const ha = Math.max(must(lo[a], "lo"), 1);
+        const hb = Math.max(must(lo[b], "lo"), 1);
+        return must(w[b], "w") * ha - must(w[a], "w") * hb;
+      });
+    let placed = false;
+    for (const p of candidates) {
+      lo[p] = must(lo[p], "lo") + 1;
+      if (must(must(reach().backward[0], "backward row")[0], "cell")) {
+        placed = true;
+        break;
       }
+      lo[p] = must(lo[p], "lo") - 1;
     }
-    lo[p] = best;
-    hi[p] = best;
-    r = reach();
+    if (!placed) break;
+    used++;
   }
 
   return { ok: true, nights: lo };

@@ -10,6 +10,7 @@ import {
   createTripSetup,
   dismissSuggestion,
   proposeFixedEvent,
+  reopenVoting,
   saveMyRankingBoard,
   setCityAnswer,
   suggestCity,
@@ -197,8 +198,7 @@ describe("open answers", () => {
   });
 
   it("re-tapping the same answer keeps a ranked position", async () => {
-    const { A, B, tripId, db } = await world();
-    await advanceTripStage(A, { tripId });
+    const { B, tripId, db } = await world();
     const osaka = db.data(tripId).destinations.find((d) => d.name.startsWith("Osaka"))!;
     const seoul = db.data(tripId).destinations.find((d) => d.name.startsWith("Seoul"))!;
     await saveMyRankingBoard(B, { tripId, loveIt: [seoul.id, osaka.id], sure: [], pass: [] });
@@ -210,26 +210,56 @@ describe("open answers", () => {
 });
 
 describe("stages and the ranking board", () => {
-  it("only the coordinator advances, in order, and needs two accepted cities for ranking", async () => {
+  it("new trips start in ranking, and only the coordinator moves on to routes", async () => {
     const { A, B, tripId } = await world();
+    expect((await getTripWorkspaceView(B, { tripId })).stage).toBe("rank_cities");
     expect(await code(advanceTripStage(B, { tripId }))).toBe("forbidden");
-    expect(await advanceTripStage(A, { tripId })).toEqual({ stage: "rank_cities" });
     expect(await advanceTripStage(A, { tripId })).toEqual({ stage: "compare_routes" });
     expect(await code(advanceTripStage(A, { tripId }))).toBe("conflict");
   });
 
-  it("refuses to open ranking with fewer than two accepted cities", async () => {
-    const db = new MemoryDb();
-    const a = db.as(db.addUser("Alice"));
-    const { tripId } = await createTripSetup(a, { ...setupInput, countries: [{ code: "JP", cities: [{ catalogId: TOKYO }] }] });
-    expect(await code(advanceTripStage(a, { tripId }))).toBe("conflict");
+  it("lets the coordinator move to routes before everyone has ranked", async () => {
+    const { A, B, tripId } = await world();
+    await saveMyRankingBoard(B, { tripId, loveIt: [], sure: [], pass: [] });
+    expect(await advanceTripStage(A, { tripId })).toEqual({ stage: "compare_routes" });
   });
 
-  it("saves a board only after ranking opens, never for pinned or suggested cities", async () => {
+  it("a trip that skips voting opens at compare routes with nobody to wait on", async () => {
+    const db = new MemoryDb();
+    const a = db.as(db.addUser("Alice"));
+    const { tripId } = await createTripSetup(a, { ...setupInput, skipVoting: true });
+    const view = await getTripWorkspaceView(a, { tripId });
+    expect(view.stage).toBe("compare_routes");
+    expect(view.waitingOn).toEqual([]);
+    expect(view.stageLabel).toBe("Compare routes");
+  });
+
+  it("the coordinator can turn voting back on, a member cannot, and only from compare routes", async () => {
+    const db = new MemoryDb();
+    const alice = db.addUser("Alice");
+    const bob = db.addUser("Bob");
+    const a = db.as(alice);
+    const { tripId } = await createTripSetup(a, { ...setupInput, skipVoting: true });
+    db.addMember(tripId, bob);
+    const b = db.as(bob);
+    // Ranking is closed while voting is off.
+    const osaka = db.data(tripId).destinations.find((d) => d.name.startsWith("Osaka"))!;
+    expect(await code(saveMyRankingBoard(b, { tripId, loveIt: [osaka.id], sure: [], pass: [] }))).toBe("conflict");
+    expect(await code(reopenVoting(b, { tripId }))).toBe("forbidden");
+    expect(await reopenVoting(a, { tripId })).toEqual({ stage: "rank_cities" });
+    expect(await code(reopenVoting(a, { tripId }))).toBe("conflict");
+    const view = await getTripWorkspaceView(b, { tripId });
+    expect(view.stage).toBe("rank_cities");
+    expect(view.waitingOn).toEqual(["Bob"]);
+    await saveMyRankingBoard(b, { tripId, loveIt: [osaka.id], sure: [], pass: [] });
+    db.data(tripId).trip.stage = "approved";
+    expect(await code(reopenVoting(a, { tripId }))).toBe("conflict");
+  });
+
+  it("saves a board only in ranking, never for the coordinator, pinned or suggested cities", async () => {
     const { A, B, tripId, db } = await world();
     const [tokyo, osaka, seoul] = ["Tokyo", "Osaka", "Seoul"].map((n) => db.data(tripId).destinations.find((d) => d.name.startsWith(n))!);
-    expect(await code(saveMyRankingBoard(B, { tripId, loveIt: [osaka!.id], sure: [], pass: [] }))).toBe("conflict");
-    await advanceTripStage(A, { tripId });
+    expect(await code(saveMyRankingBoard(A, { tripId, loveIt: [osaka!.id], sure: [], pass: [] }))).toBe("forbidden");
     // Tokyo is must-visit and has an accepted event: pinned, not rankable.
     expect(await code(saveMyRankingBoard(B, { tripId, loveIt: [tokyo!.id], sure: [], pass: [] }))).toBe("invalid_input");
     const sug = await suggestCity(B, { tripId, catalogId: BEIJING });
@@ -238,42 +268,54 @@ describe("stages and the ranking board", () => {
     await saveMyRankingBoard(B, { tripId, loveIt: [osaka!.id], sure: [seoul!.id], pass: [] });
     const mine = db.data(tripId).preferences.filter((p) => p.userId !== null);
     expect(mine.map((p) => [p.zone, p.rankOrder])).toEqual([["love_it", 0], ["sure", 0]]);
+    db.data(tripId).trip.stage = "compare_routes";
+    expect(await code(saveMyRankingBoard(B, { tripId, loveIt: [osaka!.id], sure: [], pass: [] }))).toBe("conflict");
   });
 
-  it("marks routes ready only when every member has ranked every optional city", async () => {
+  it("marks routes ready when every member, not the coordinator, has ranked every optional city", async () => {
     const { A, B, C, tripId, db } = await world();
-    await advanceTripStage(A, { tripId });
     const optional = db.data(tripId).destinations.filter((d) => !d.name.startsWith("Tokyo")).map((d) => d.id);
-    await saveMyRankingBoard(A, { tripId, loveIt: optional, sure: [], pass: [] });
     await saveMyRankingBoard(B, { tripId, loveIt: [], sure: optional, pass: [] });
     let view = await getTripWorkspaceView(A, { tripId });
     expect(view.readyForRoutes).toBe(false);
     expect(view.waitingOn).toEqual(["Carol Ito"]);
+    expect(view.voters).toEqual([{ name: "Bob Ng", ranked: true }, { name: "Carol Ito", ranked: false }]);
     await saveMyRankingBoard(C, { tripId, loveIt: [], sure: [], pass: optional });
     view = await getTripWorkspaceView(A, { tripId });
     expect(view.readyForRoutes).toBe(true);
+    expect(view.viewerRanked).toBe(true);
+  });
+
+  it("hides stored coordinator answers from the city cards", async () => {
+    const { A, B, tripId, db } = await world();
+    const osaka = db.data(tripId).destinations.find((d) => d.name.startsWith("Osaka"))!;
+    await setCityAnswer(A, { tripId, destinationId: osaka.id, zone: "love_it" });
+    await setCityAnswer(B, { tripId, destinationId: osaka.id, zone: "sure" });
+    const card = (await getTripWorkspaceView(B, { tripId })).countries.flatMap((g) => g.cities).find((c) => c.id === osaka.id)!;
+    expect(card.counts).toEqual({ love_it: 0, sure: 1, pass: 0 });
+    expect(card.responders.map((r) => r.name)).toEqual(["Bob Ng"]);
   });
 });
 
 describe("workspace view", () => {
-  it("builds one next-step postcard per country with unrated cities and a notification", async () => {
+  it("gives a member one rank step per country for the optional cities they have not placed", async () => {
     const { B, tripId } = await world();
     const view = await getTripWorkspaceView(B, { tripId });
-    expect(view.nextSteps.map((s) => [s.countryCode, s.kind, s.cityIds.length])).toEqual([["JP", "rate", 2], ["KR", "rate", 1]]);
-    expect(view.notifications).toEqual([{ kind: "rate", label: "3 cities to rate", href: `/trips/${tripId}` }]);
+    // Tokyo is pinned (must-visit and an event), so only Osaka and Seoul are to rank.
+    expect(view.nextSteps.map((s) => [s.countryCode, s.kind, s.cityIds.length])).toEqual([["JP", "rank", 1], ["KR", "rank", 1]]);
+    expect(view.notifications).toEqual([{ kind: "rank", label: "2 cities to rank", href: `/trips/${tripId}/rank` }]);
   });
 
-  it("collapses to one postcard when one country is pending, and to none when done", async () => {
-    const { B, tripId, db } = await world();
-    const jpCities = db.data(tripId).destinations.filter((d) => d.countryCode === "JP");
-    for (const d of jpCities) await setCityAnswer(B, { tripId, destinationId: d.id, zone: "sure" });
-    let view = await getTripWorkspaceView(B, { tripId });
-    expect(view.nextSteps.map((s) => s.countryCode)).toEqual(["KR"]);
-    const seoul = db.data(tripId).destinations.find((d) => d.countryCode === "KR")!;
-    await setCityAnswer(B, { tripId, destinationId: seoul.id, zone: "pass" });
-    view = await getTripWorkspaceView(B, { tripId });
+  it("clears the rank steps once the member has ranked, and never gives the coordinator any", async () => {
+    const { A, B, tripId, db } = await world();
+    const optional = db.data(tripId).destinations.filter((d) => !d.name.startsWith("Tokyo")).map((d) => d.id);
+    expect((await getTripWorkspaceView(A, { tripId })).nextSteps).toEqual([]);
+    expect((await getTripWorkspaceView(B, { tripId })).viewerRanked).toBe(false);
+    await saveMyRankingBoard(B, { tripId, loveIt: optional, sure: [], pass: [] });
+    const view = await getTripWorkspaceView(B, { tripId });
     expect(view.nextSteps).toEqual([]);
     expect(view.notifications).toEqual([]);
+    expect(view.viewerRanked).toBe(true);
   });
 
   it("tells the coordinator about requests waiting", async () => {
@@ -311,7 +353,7 @@ describe("app home and city page", () => {
     expect(home.cards[0]).toMatchObject({
       tripId,
       nights: 18,
-      stageLabel: "Suggest and rate",
+      stageLabel: "Suggest and rank",
       countries: [{ code: "JP", name: "Japan" }, { code: "KR", name: "South Korea" }],
     });
     expect(home.cards[0]!.members.map((m) => m.initials)).toEqual(["AC", "BN", "CI"]);

@@ -24,6 +24,13 @@ describe("countries", () => {
     expect(citiesInCountry("ZZ")).toEqual([]);
   });
 
+  it("resolves current codes, never the retired ones that share their names", () => {
+    for (const code of ["FR", "GB", "RU", "RS", "BJ", "BF", "TL", "CD", "DE", "MM", "VN"]) expect(isCountryCode(code), code).toBe(true);
+    for (const code of ["FX", "UK", "SU", "YU", "DY", "HV", "TP", "ZR"]) expect(isCountryCode(code), code).toBe(false);
+    expect(countryCodeForName("France")).toBe("FR");
+    expect(countryCodeForName("United Kingdom")).toBe("GB");
+  });
+
   it("only knows codes that have catalog cities", () => {
     expect(isCountryCode("JP")).toBe(true);
     expect(isCountryCode("AQ")).toBe(false);

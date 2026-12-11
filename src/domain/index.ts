@@ -1,5 +1,11 @@
 export { generateRouteOptions } from "./engine/generate";
 export { compareRoutes } from "./engine/compare";
+export { diffRoutes } from "./engine/diff";
+export type { RouteDiff } from "./engine/diff";
+export { evaluateRoute, LONG_TRAVEL_MINUTES, shortDate } from "./engine/evaluate";
+export type { EvaluateError, EvaluateErrorCode, EvaluateResult, StopSpec } from "./engine/evaluate";
+export { applyLabEdits } from "./engine/lab-edits";
+export type { ApplyEditsResult, LabEdit } from "./engine/lab-edits";
 export { scorePreferenceBoard } from "./engine/preferences";
 export type { CityBoardScore } from "./engine/preferences";
 export { redactForViewer, redactOptionsForViewer, redactSimulationForViewer } from "./engine/redact";
