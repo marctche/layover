@@ -144,6 +144,8 @@ describe("getRoutesView availability", () => {
     expect(v.availability.rejections.map((r) => r.reason)).toContain("min_nights_exceeded");
     expect(v.availability.dropOptions.map((d) => d.name).sort()).toEqual(["Osaka", "Seoul"]);
     expect(v.availability.dropOptions.every((d) => d.feasibleCount > 0)).toBe(true);
+    // Messages and names shown to travelers use the short city name, never "Osaka, Japan".
+    expect(JSON.stringify(v.availability)).not.toMatch(/Japan|Korea/);
   });
 
   it("refuses non-members and unknown trips alike", async () => {
@@ -297,5 +299,58 @@ describe("Lab", () => {
       expect(text).not.toMatch(/under_2k|2k_3k|3k_4k|4k_plus/);
     }
     expect(JSON.stringify(view)).toContain("headroomMinor");
+  });
+});
+
+describe("getRoutesView saved scenarios", () => {
+  it("saves the engine result once and reuses it for any member on the same inputs", async () => {
+    const { db, A, B, tripId } = await world();
+    await ready(getRoutesView(A, { tripId }, NOW));
+    expect(db.data(tripId).scenarios).toHaveLength(1);
+    const again = await ready(getRoutesView(B, { tripId }, NOW));
+    expect(db.data(tripId).scenarios).toHaveLength(1);
+    expect(again.routes.length).toBeGreaterThan(0);
+  });
+
+  it("serves the saved result rather than running the engine again", async () => {
+    const { db, A, tripId } = await world();
+    const first = await ready(getRoutesView(A, { tripId }, NOW));
+    const saved = db.data(tripId).scenarios[0]!;
+    const result = saved.result as { alternatives: { route: { startDate: string } }[] };
+    result.alternatives[0]!.route.startDate = "2027-04-07";
+    const second = await ready(getRoutesView(A, { tripId }, NOW));
+    expect(second.routes[0]!.startDate).toBe("2027-04-07");
+    expect(first.routes[0]!.startDate).not.toBe("2027-04-07");
+  });
+
+  it("makes a new scenario when a price changes, and keeps the old one", async () => {
+    const { db, A, tripId, osaka } = await world();
+    await ready(getRoutesView(A, { tripId }, NOW));
+    const q = db.data(tripId).quotes.find((x) => x.toDestinationId === osaka && x.fromDestinationId === null)!;
+    q.amountMinor += 5_000;
+    await ready(getRoutesView(A, { tripId }, NOW));
+    expect(db.data(tripId).scenarios).toHaveLength(2);
+    const cost = db.data(tripId).cityCosts.find((c) => c.destinationId === osaka && c.category === "lodging")!;
+    cost.midMinor += 100;
+    await ready(getRoutesView(A, { tripId }, NOW));
+    expect(db.data(tripId).scenarios).toHaveLength(3);
+  });
+
+  it("never stores a viewer's own mine price, and still uses it for that viewer", async () => {
+    const { db, A, B, alice, tripId, osaka } = await world();
+    const before = await ready(getRoutesView(B, { tripId }, NOW));
+    const storedBefore = JSON.stringify(db.data(tripId).scenarios.map((s) => s.result));
+    db.data(tripId).cityCosts.push({
+      id: randomUUID(), destinationId: osaka, category: "lodging", lowMinor: 99_000, midMinor: 99_000, highMinor: 99_000, currency: "USD",
+      source: "manual", provider: null, scope: "mine", pricedCheckIn: null, pricedCheckOut: null, fxRate: null, fxDate: null,
+      fetchedAt: "2026-11-29T00:00:00Z", expiresAt: null, createdBy: alice,
+    });
+    const mineView = await ready(getRoutesView(A, { tripId }, NOW));
+    const bobView = await ready(getRoutesView(B, { tripId }, NOW));
+    expect(db.data(tripId).scenarios).toHaveLength(1);
+    expect(JSON.stringify(db.data(tripId).scenarios.map((s) => s.result))).toBe(storedBefore);
+    expect(bobView.routes.map((r) => r.cost)).toEqual(before.routes.map((r) => r.cost));
+    const withOsaka = (v: typeof mineView) => v.routes.filter((r) => r.stops.some((s) => s.name === "Osaka"));
+    expect(withOsaka(mineView)[0]!.cost.lodging).toBeGreaterThan(withOsaka(bobView)[0]!.cost.lodging);
   });
 });

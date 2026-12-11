@@ -1,6 +1,7 @@
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { createServerDb } from "@/db/server";
+import { createServiceDb } from "@/db/service";
 import { isBudgetBand } from "@/domain/budget/bands";
 import { ServiceError } from "./errors";
 import { createPricingStore, type PricingStore } from "./pricing-store";
@@ -771,9 +772,12 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore &
       return row ? toScenario(row) : null;
     },
 
+    // The one write that uses the secret key: saved runs are group-visible, so a member's own
+    // session must not be able to write them (it could plant numbers under a predictable hash).
+    // The caller has already checked membership. Reads stay on the signed-in client.
     async insertScenario(s) {
       const row = must(
-        await db
+        await createServiceDb()
           .from("route_scenarios")
           .insert({
             trip_id: s.tripId,

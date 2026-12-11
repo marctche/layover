@@ -9,9 +9,11 @@ import { redactForViewer, redactOptionsForViewer } from "@/domain/engine/redact"
 import type { AlternativeLabel, EngineError, RejectionSummary, RoutePlan } from "@/domain/engine/types";
 import { labNote, routeSummary } from "@/domain/narrate";
 import { money } from "@/domain/money/money";
+import type { RouteOptionsResult } from "@/domain/engine/types";
+import type { Money } from "@/domain/money/money";
 import type { PriceSource, TripInput } from "@/domain/trip/types";
 import { requireMember, requireUser } from "./access";
-import { buildEngineInput, type EngineInputIssue } from "./engine-input";
+import { ENGINE_VERSION, buildEngineInput, hashEngineInput, type EngineInputIssue } from "./engine-input";
 import { ServiceError } from "./errors";
 import { labAskInput, parseInput, tripScopedInput } from "./schemas";
 import { loadEngineSnapshot } from "./scenarios";
@@ -132,6 +134,15 @@ export interface RoutesPageView {
 
 interface Loaded {
   input: TripInput;
+  /** The engine input before the viewer's ceiling and display names were added. What the engine runs on. */
+  engineInput: TripInput;
+  /**
+   * Hash of the group-wide input (no viewer-specific rows), set only when this viewer's input
+   * equals it, so the saved group scenario is theirs to read. Null when a `mine` price of
+   * theirs changes the numbers: that run is private and never saved.
+   */
+  sharedHash: string | null;
+  ceiling: Money | null;
   /** Zero lodging and daily rows are placeholders, not prices, so they are not listed as a source. */
   hideSyntheticSource: boolean;
   hasBudget: boolean;
@@ -155,13 +166,19 @@ async function loadForViewer(store: Services, tripId: string, viewerId: string, 
     return { ok: false, availability: { state: "waiting", waitingOn: workspace.waitingOn } };
   }
   const [snapshot, budget] = await Promise.all([loadEngineSnapshot(store, tripId), store.getBudget(tripId, viewerId)]);
-  const built = buildEngineInput(snapshot, now);
-  if (!built.ok) return { ok: false, availability: { state: "setup", issues: built.issues.map(issueText) } };
+  const grouped = buildEngineInput(snapshot, now);
+  if (!grouped.ok) return { ok: false, availability: { state: "setup", issues: grouped.issues.map(issueText) } };
+  // The viewer's own `mine` prices count for them only. When none apply the input is the group's.
+  const own = buildEngineInput(snapshot, now, viewerId);
+  if (!own.ok) return { ok: false, availability: { state: "setup", issues: own.issues.map(issueText) } };
+  const groupHash = hashEngineInput(grouped.input);
+  const sharedHash = hashEngineInput(own.input) === groupHash ? groupHash : null;
 
-  const input = built.input;
+  const engineInput = own.input;
+  const input: TripInput = structuredClone(engineInput);
   const hasBudget = budget !== null && budget.ceilingMinor !== null && budget.currency === input.currency;
-  if (hasBudget) {
-    const ceiling = money(budget.ceilingMinor as number, input.currency);
+  const ceiling = hasBudget ? money(budget.ceilingMinor as number, input.currency) : null;
+  if (ceiling) {
     input.travelers = input.travelers.map((t) => (t.id === viewerId ? { ...t, budgetCeiling: ceiling } : t));
   }
   // Display names only: the engine quotes them back in its messages, so give it the short form.
@@ -179,7 +196,7 @@ async function loadForViewer(store: Services, tripId: string, viewerId: string, 
   const fetched = live.filter((q) => q.source === "live" && q.fetchedAt).map((q) => q.fetchedAt as string).sort();
   const hasSyntheticQuote = live.some((q) => q.source === "synthetic");
   const lodgingEntered = input.cityCosts.some((c) => c.lodgingPerPersonPerNight.source !== "synthetic");
-  return { ok: true, loaded: { input, hideSyntheticSource: !lodgingEntered && !hasSyntheticQuote, hasBudget, oldestQuoteAt: fetched[0] ?? null, nameOf, countryOf, loveIt } };
+  return { ok: true, loaded: { input, engineInput, sharedHash, ceiling, hideSyntheticSource: !lodgingEntered && !hasSyntheticQuote, hasBudget, oldestQuoteAt: fetched[0] ?? null, nameOf, countryOf, loveIt } };
 }
 
 function issueText(issue: EngineInputIssue): string {
@@ -227,10 +244,37 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
       daily: mine.daily.amountMinor,
     },
     sources: l.hideSyntheticSource ? mine.priceSources.filter((x) => x !== "synthetic") : mine.priceSources,
-    budget: mine.headroom ? { overBudget: mine.isOverBudget === true, headroomMinor: mine.headroom.amountMinor } : null,
+    // From the viewer's own ceiling here, so the saved group result never needs a budget in it.
+    budget: l.ceiling ? { overBudget: mine.total.amountMinor > l.ceiling.amountMinor, headroomMinor: l.ceiling.amountMinor - mine.total.amountMinor } : null,
     loveIt: l.loveIt.size > 0 ? { covered: route.stops.filter((s) => l.loveIt.has(s.cityId)).length, total: l.loveIt.size } : null,
     summary: [],
   };
+}
+
+function isEngineResult(v: unknown): v is RouteOptionsResult {
+  if (!v || typeof v !== "object") return false;
+  const r = v as { ok?: unknown; alternatives?: unknown; errors?: unknown };
+  return r.ok === true ? Array.isArray(r.alternatives) : r.ok === false && Array.isArray(r.errors);
+}
+
+/**
+ * The engine result for this viewer. A group-wide input is saved to `route_scenarios` by its
+ * hash (which covers the quote and city-cost values used) and reused when the hash matches.
+ * A viewer-specific input is computed live and never saved, so one member's `mine` price cannot
+ * reach what another member reads.
+ */
+async function engineResultFor(store: Services, tripId: string, userId: string, l: Loaded): Promise<RouteOptionsResult> {
+  if (l.sharedHash === null) return generateRouteOptions(l.engineInput);
+  const saved = await store.findScenario(tripId, ENGINE_VERSION, l.sharedHash);
+  if (saved && isEngineResult(saved.result)) return saved.result;
+  const result = generateRouteOptions(l.engineInput);
+  if (saved) return result; // unreadable saved row: serve a fresh run, leave the row alone
+  try {
+    await store.insertScenario({ tripId, engineVersion: ENGINE_VERSION, inputHash: l.sharedHash, input: l.engineInput, result, ok: result.ok, createdBy: userId });
+  } catch (error) {
+    if (!(error instanceof ServiceError && error.code === "conflict")) throw error;
+  }
+  return result;
 }
 
 function rejectionLines(r: RejectionSummary): RejectionLine[] {
@@ -250,7 +294,7 @@ export async function getRoutesView(store: Services, raw: unknown, now: Date = n
   const snapshotQuotes = l.input.legs.length + (l.input.longHaulFares?.length ?? 0);
   if (snapshotQuotes === 0) return { chrome, availability: { state: "no_prices" } };
 
-  const result = redactOptionsForViewer(generateRouteOptions(l.input), viewerId);
+  const result = redactOptionsForViewer(await engineResultFor(store, tripId, viewerId, l), viewerId);
   if (!result.ok) {
     const err: EngineError | undefined = result.errors.find((e) => e.code === "no_feasible_route");
     if (!err) return { chrome, availability: { state: "setup", issues: result.errors.map((e) => e.message) } };
@@ -332,7 +376,7 @@ async function loadLab(store: Services, tripId: string, routeId: string, now: Da
   const workspace = await getTripWorkspaceView(store, { tripId });
   const loaded = await loadForViewer(store, tripId, viewerId, workspace, now);
   if (!loaded.ok) return { unavailable: "Routes are not ready yet. Open Routes to see what is missing.", workspace };
-  const result = generateRouteOptions(loaded.loaded.input);
+  const result = await engineResultFor(store, tripId, viewerId, loaded.loaded);
   if (!result.ok) return { unavailable: "No route fits right now, so there is nothing to try changes on.", workspace };
   const hit = result.alternatives.find((a) => a.route.id === routeId);
   if (!hit) return { unavailable: "That route is no longer one of the options. Go back to Routes and pick one.", workspace };

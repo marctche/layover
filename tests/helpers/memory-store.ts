@@ -3,6 +3,7 @@
 // service refuses, not that a fake did. Methods a test never reaches throw.
 import { randomUUID } from "node:crypto";
 import { bandForAmount } from "@/domain/budget/bands";
+import { ServiceError } from "@/server/errors";
 import type { CityCostRow, PricingStore } from "@/server/pricing-store";
 import type {
   AnswerZone,
@@ -168,6 +169,14 @@ export class MemoryDb {
         return true;
       },
       listScenarios: async (t) => db.data(t).scenarios,
+      findScenario: async (t, v, h) => db.data(t).scenarios.find((s) => s.engineVersion === v && s.inputHash === h) ?? null,
+      insertScenario: async (i) => {
+        const list = db.data(i.tripId).scenarios;
+        if (list.some((s) => s.engineVersion === i.engineVersion && s.inputHash === i.inputHash)) throw new ServiceError("conflict");
+        const row: ScenarioRow = { id: randomUUID(), engineVersion: i.engineVersion, inputHash: i.inputHash, ok: i.ok, createdBy: i.createdBy, createdAt: new Date().toISOString(), result: i.result };
+        list.push(row);
+        return row;
+      },
       listCityCosts: async (t) => db.data(t).cityCosts.map((c) => ({ ...c })),
       listQuotes: async (t) => db.data(t).quotes.map((q) => ({ ...q })),
       listCountries: async (t) => db.data(t).countries.map((c) => ({ ...c })),
