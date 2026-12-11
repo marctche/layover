@@ -828,7 +828,7 @@
   /* ---------- live writes: suggest a city (menus reuse the .menu look) ---------- */
   function postJson(url, body) {
     return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j; }); });
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j; }); });
   }
   function floatMenu(id, label) {
     var el = $('#' + id);
@@ -848,10 +848,12 @@
       timer = setTimeout(function () {
         var term = q.value.trim();
         if (!term) { out.innerHTML = ''; return; }
-        fetch('/api/cities?q=' + encodeURIComponent(term)).then(function (r) { return r.json(); }).then(function (j) {
+        fetch('/api/cities?q=' + encodeURIComponent(term)).then(function (r) { if (!r.ok) throw new Error('search failed'); return r.json(); }).then(function (j) {
           out.innerHTML = (j.results || []).map(function (c) {
             return '<button type="button" class="menu__item" role="menuitem" tabindex="-1" data-cat="' + esc(c.id) + '">' + esc(c.name) + '<span style="margin-left:auto;padding-left:12px;color:var(--muted-fg);font-size:var(--t-xs)">' + esc(c.country) + '</span></button>';
           }).join('') || '<div class="menu__label" role="presentation"><span>No match</span></div>';
+        }).catch(function () {
+          out.innerHTML = '<div class="menu__label" role="presentation"><span>Search is unavailable. Try again.</span></div>';
         });
       }, 180);
     });

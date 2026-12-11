@@ -574,3 +574,9 @@ main.page { padding-top: var(--hero-top); }
 /* Route start and finish on the map: green start, red finish. */
 .pt.pt--start{fill:#1f9d55;stroke:#fff;stroke-width:1.5}
 .pt.pt--finish{fill:#d64545;stroke:#fff;stroke-width:1.5}
+
+/* Live notes under the cost are stacked lines, not an icon plus text row. */
+.delta-card__leg-note--stack { display: block; }
+.delta-card__leg-note--stack > span + span { margin-top: 4px; }
+/* Without the free-text box nothing can take focus, so the suggestions stay visible. */
+.ai-e--chips-open .ai-e__eg { position: static; display: flex; padding: 0; border: 0; box-shadow: none; background: none; }

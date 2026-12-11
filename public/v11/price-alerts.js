@@ -28,7 +28,7 @@
   };
 
   /* The coordinator's Refresh prices: one wiring for the trip page and for the "could not price" notices on Routes and Lab. */
-  var base = '/api/v11/trips/' + encodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()) + '/refresh';
+  var base = '/api/v11/trips/' + encodeURIComponent(decodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop())) + '/refresh';
   var json = function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); };
   function wireRefresh(btn, note) {
     if (!P.canRefresh) {

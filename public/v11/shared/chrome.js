@@ -78,7 +78,7 @@
   function stamp(cc, cls) {
     return '<span class="stamp' + (cls ? ' ' + cls : '') + '" aria-hidden="true">' + stampSVG(cc) + '</span>';
   }
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/'/g, '&#39;'); }
   function avatar(pid, cls, tip) {
     var T = g.TRIP, p = T && T.person(pid);
     if (!p) return '';
