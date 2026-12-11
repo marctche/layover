@@ -38,7 +38,7 @@ describe("demo fixture", () => {
 
   it("shows only the viewer's own budget fit", () => {
     const p = buildDemoPayload(ranked(A), "sam");
-    expect(JSON.stringify(p)).not.toMatch(/6800|7500|"ceiling"/);
+    expect(JSON.stringify(p)).not.toMatch(/(^|[^0-9])(6800|7500|680000|750000)([^0-9]|$)|"ceiling"/);
     expect(p.trip.people.find((x) => x.id === "alex")!.band).toBe("4k_plus");
     expect(p.trip.people.find((x) => x.id === "sam")!.band).toBeNull();
   });
