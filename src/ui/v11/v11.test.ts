@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
@@ -72,7 +74,7 @@ describe("buildLiveTrip", () => {
   });
 });
 
-describe("buildLiveRank", () => {
+const rankView = (() => {
   const card = (id: string, name: string, over: Record<string, unknown> = {}) => ({
     id, name: `${name}, Japan`, countryCode: "JP", status: "accepted", lat: 1, lng: 1, suggestedBy: "u0", suggestedByName: "Maya",
     mustVisit: false, pinned: false, fixedEvents: [], counts: { love_it: 0, sure: 0, pass: 0 }, responders: [], myZone: null, myRank: null, ...over,
@@ -93,6 +95,11 @@ describe("buildLiveRank", () => {
     ] }],
     nextSteps: [], readyForRoutes: false, waitingOn: ["Maya"], notifications: [], pendingRequests: [], fixedEvents: [], dayItems: [], routeLines: [],
   } as never;
+  return view;
+})();
+
+describe("buildLiveRank", () => {
+  const view = rankView;
 
   it("builds the viewer's board from real cities, in saved order, with pinned cities apart", () => {
     const { live } = buildLiveTrip(view, [], "Jin");
@@ -115,5 +122,30 @@ describe("buildLiveRank", () => {
     const rank = buildLiveRank(early, live);
     expect(rank.open).toBe(false);
     expect(JSON.stringify(rank)).not.toContain("275000");
+  });
+});
+
+describe("demo mode on the rank page", () => {
+  // Runs the real trip-data.js with and without the server's seam, as the browser would.
+  const load = (live?: unknown) => {
+    const src = readFileSync(join(process.cwd(), "public/v11/shared/trip-data.js"), "utf8");
+    const win: Record<string, unknown> = live === undefined ? {} : { LAYOVER_LIVE: live };
+    new Function("window", src)(win);
+    return win.TRIP as { isLive: boolean; name: string; cities: Record<string, unknown> };
+  };
+
+  it("keeps the demo dataset when the server sends no live trip", () => {
+    const trip = load();
+    expect(trip.isLive).toBe(false);
+    expect(trip.name).toBe("Asia ’27");
+    expect(Object.keys(trip.cities)).toContain("TYO");
+  });
+
+  it("switches to the live trip once the server sends one", () => {
+    const { live } = buildLiveTrip(rankView, [], "Jin");
+    const trip = load({ trip: live });
+    expect(trip.isLive).toBe(true);
+    expect(trip.name).toBe("Trip");
+    expect(Object.values(trip.cities).map((c) => (c as { name: string }).name)).toContain("Osaka");
   });
 });
