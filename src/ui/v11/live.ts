@@ -88,6 +88,8 @@ export interface LiveTrip {
   routeLines: { cc: string; name: string; startISO: string; endISO: string }[];
   days: { date: string; kind: string; title: string; detail: string }[];
   fixedEvents: { label: string; date: string; cityCode: string }[];
+  /** Members who have not finished ranking; empty outside the Rank stage. */
+  waitingOn: string[];
 }
 
 export function buildLiveTrip(
@@ -168,8 +170,46 @@ export function buildLiveTrip(
         const at = flat.findIndex((x) => x.c.name === e.cityName);
         return at >= 0 ? [{ label: e.label, date: e.date, cityCode: codes[at]! }] : [];
       }),
+    waitingOn: view.waitingOn,
   };
   return { live };
+}
+
+// ---------------------------------------------------------------- Rank
+
+export interface LiveRank {
+  /** Ranking is open from the Rank stage until approval. */
+  open: boolean;
+  stage: string;
+  isCoordinator: boolean;
+  /** Must-visit and fixed-event cities, in every route and never ranked. */
+  pinned: string[];
+  /** The viewer's saved board as city codes; unranked cities sit in the zone they rated them. */
+  board: { love: string[]; sure: string[]; pass: string[] };
+  /** Members who have not ranked every optional city yet. */
+  waitingOn: string[];
+  readyForRoutes: boolean;
+}
+
+const ZONE_KEY: Record<string, "love" | "sure" | "pass"> = { love_it: "love", sure: "sure", pass: "pass" };
+
+export function buildLiveRank(view: TripWorkspaceView, live: LiveTrip): LiveRank {
+  const codeById = new Map(Object.values(live.cities).map((c) => [c.destId, c.code]));
+  const cards = view.countries.flatMap((g) => g.cities).filter((c) => c.status === "accepted");
+  const board: LiveRank["board"] = { love: [], sure: [], pass: [] };
+  const optional = cards.filter((c) => !c.pinned);
+  // Ranked cities first by saved position, then unranked ones in the order they appear.
+  const sorted = [...optional].sort((a, b) => (a.myRank ?? Infinity) - (b.myRank ?? Infinity));
+  for (const c of sorted) board[ZONE_KEY[c.myZone ?? "sure"] ?? "sure"].push(codeById.get(c.id)!);
+  return {
+    open: view.stage === "rank_cities" || view.stage === "compare_routes",
+    stage: view.stage,
+    isCoordinator: view.viewerRole === "coordinator",
+    pinned: cards.filter((c) => c.pinned).map((c) => codeById.get(c.id)!),
+    board,
+    waitingOn: view.waitingOn,
+    readyForRoutes: view.readyForRoutes,
+  };
 }
 
 // ---------------------------------------------------------------- Home

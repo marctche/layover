@@ -22,6 +22,14 @@
 
   var PINNED = ['HKG', 'TYO'];
 
+  /* Live trip: the server's board, pinned cities and stage replace the demo values. */
+  var LR = T.isLive && g.LAYOVER_LIVE && g.LAYOVER_LIVE.rank;
+  if (LR) {
+    INITIAL_BOARD = { love: LR.board.love.slice(), sure: LR.board.sure.slice(), pass: LR.board.pass.slice() };
+    PINNED = LR.pinned.slice();
+  }
+  var SAVED = null;
+
   var state = cloneBoard(INITIAL_BOARD);
   var dirty = false;
   var dragCity = null;
@@ -56,7 +64,7 @@
     var el = $('#rank-status');
     if (!el) return;
     var total = state.love.length + state.sure.length + state.pass.length;
-    el.textContent = total + ' optional cities ranked' + (dirty ? ', unsaved changes' : '');
+    el.textContent = total + (total === 1 ? ' optional city ranked' : ' optional cities ranked') + (dirty ? ', unsaved changes' : '');
   }
 
   function renderPinned() {
@@ -294,19 +302,76 @@
     var resetBtn = $('#reset-btn');
     if (saveBtn) {
       saveBtn.addEventListener('click', function () {
-        dirty = false;
-        updateStatus();
-        C.toast('Ranking saved for ' + T.name, 'check');
+        if (!LR) {
+          dirty = false;
+          updateStatus();
+          C.toast('Ranking saved for ' + T.name, 'check');
+          return;
+        }
+        var ids = function (zone) { return state[zone].map(function (code) { return T.city(code).destId; }); };
+        saveBtn.disabled = true;
+        post('rank', { loveIt: ids('love'), sure: ids('sure'), pass: ids('pass') }).then(function () {
+          SAVED = cloneBoard(state);
+          dirty = false;
+          updateStatus();
+          C.toast('Ranking saved for ' + T.name, 'check');
+        }).catch(function (err) {
+          C.toast(err.message, 'info');
+        }).then(function () { saveBtn.disabled = !LR.open; });
       });
     }
     if (resetBtn) {
       resetBtn.addEventListener('click', function () {
-        state = cloneBoard(INITIAL_BOARD);
+        state = cloneBoard(SAVED || INITIAL_BOARD);
         dirty = false;
         renderZones();
+        updateStatus();
         announce('Ranking reset to initial order');
         C.toast('Ranking reset to initial order', 'rotateCcw');
       });
+    }
+  }
+
+  function post(path, body) {
+    return fetch('/api/v11/trips/' + encodeURIComponent(T.live.tripId) + '/' + path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {})
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.');
+        return j;
+      });
+    });
+  }
+
+  /* Live trip: real copy, who has ranked, and the coordinator's way on to routes. */
+  function applyLive() {
+    var back = $('.back-link span'); if (back) back.textContent = 'Back to ' + T.name;
+    var tag = $('#demo-tag'); if (tag && tag.parentNode) tag.remove();
+    var foot = $('.foot__demo'); if (foot) foot.remove();
+    var step = $('.rank-head__title-row .badge');
+    if (step) step.textContent = 'Step ' + (T.stageIndex() + 1) + ' of 4';
+    var copy = $('.rank-head__copy');
+    var wait = LR.waitingOn;
+    if (copy) {
+      copy.textContent = !LR.open ? T.coordinatorName() + ' opens ranking once the cities are in.'
+        : wait.length ? 'Put the cities you want most at the top. Waiting on ' + wait.join(', ') + '.'
+        : 'Everyone has ranked.';
+    }
+    var save = $('#save-btn'), reset = $('#reset-btn');
+    if (save) save.disabled = !LR.open;
+    if (reset) reset.disabled = !LR.open;
+    var go = $('.rank-actions__btns a.btn');
+    if (!go) return;
+    if (LR.isCoordinator && LR.stage === 'rank_cities') {
+      go.addEventListener('click', function (e) {
+        e.preventDefault();
+        var href = go.getAttribute('href');
+        var msg = wait.length ? 'Waiting on ' + wait.join(', ') + '. Move on anyway?' : '';
+        if (msg && !g.confirm(msg)) return;
+        post('advance').then(function () { g.location.href = href; }).catch(function (err) { C.toast(err.message, 'info'); });
+      });
+    } else if (LR.stage === 'suggest_and_rate') {
+      go.hidden = true;
     }
   }
 
@@ -314,5 +379,6 @@
   renderZones();
   bindBoardEvents();
   bindFooterActions();
+  if (LR) { applyLive(); updateStatus(); }
   C.initChrome();
 })(window);
