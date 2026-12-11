@@ -7,6 +7,9 @@ import { runTripPricing } from "@/server/pricing-run";
 import { resolveCatalogId } from "@/ui/v11/catalog";
 import { failure, readJson } from "../respond";
 
+// Pricing runs in after() inside this function, so it shares the function time limit.
+export const maxDuration = 300;
+
 // Creates a trip from the v11 setup page. The page sends city names (its own catalog keys); they
 // are resolved to catalog ids here, so coordinates and countries always come from our data.
 // Identity and role come from the session, never from the body.
