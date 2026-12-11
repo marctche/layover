@@ -25,8 +25,10 @@ const BADGE: Record<AlternativeLabel, string> = {
 export interface LivePart {
   key: "flights" | "legs" | "lodging" | "daily";
   label: string;
-  /** The amount, or its low to high range. */
+  /** The typical amount (the one the route total uses). */
   text: string;
+  /** Low, Typical and High when the part has a spread; null for a single price. */
+  tiers: { low: string; typical: string; high: string } | null;
   /** Where the number came from, e.g. "Saved quote, Estimate". Empty when nothing backs it. */
   source: string;
   minor: number;
@@ -62,6 +64,8 @@ export interface LiveRoute {
   travel: string;
   /** "$2,450 to $2,780 per person". */
   price: string;
+  /** Low, Typical and High per person; null when there is no spread. */
+  priceTiers: { low: string; typical: string; high: string } | null;
   priceMinor: number;
   parts: LivePart[];
   /** Which kinds of source sit behind the total, e.g. "Saved quote, Estimate". */
@@ -115,8 +119,12 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const day = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
 
 const sourceText = (sources: PriceSource[]) => [...new Set(sources)].map((s) => SOURCE_LABELS[s]).join(", ");
-const range = (low: number, high: number, currency: string) =>
-  low === high ? formatWhole(money(low, currency)) : `${formatWhole(money(low, currency))} to ${formatWhole(money(high, currency))}`;
+const whole = (minor: number, currency: string) => formatWhole(money(minor, currency));
+/** Low, Typical and High as text. Null when there is no spread to show. */
+export function tiers(t: { low: number; typical: number; high: number }, currency: string): { low: string; typical: string; high: string } | null {
+  if (!(t.low < t.high) || t.low > t.typical || t.typical > t.high) return null;
+  return { low: whole(t.low, currency), typical: whole(t.typical, currency), high: whole(t.high, currency) };
+}
 
 function codeMap(live: LiveTrip): (destId: string) => string {
   const byId = new Map(Object.values(live.cities).map((c) => [c.destId, c.code]));
@@ -127,10 +135,10 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
   const code = codeMap(live);
   const cur = r.cost.currency;
   const parts: LivePart[] = [
-    { key: "flights", label: "Flights in and out", text: formatWhole(money(r.cost.international, cur)), source: sourceText(r.partSources.international), minor: r.cost.international },
-    { key: "legs", label: "Between cities", text: formatWhole(money(r.cost.intercity, cur)), source: sourceText(r.partSources.intercity), minor: r.cost.intercity },
-    { key: "lodging", label: "Lodging", text: range(r.cost.lodgingRange.low, r.cost.lodgingRange.high, cur), source: sourceText(r.partSources.lodging), minor: r.cost.lodging },
-    { key: "daily", label: "Daily spend", text: range(r.cost.dailyRange.low, r.cost.dailyRange.high, cur), source: sourceText(r.partSources.daily), minor: r.cost.daily },
+    { key: "flights", label: "Flights in and out", text: formatWhole(money(r.cost.international, cur)), tiers: null, source: sourceText(r.partSources.international), minor: r.cost.international },
+    { key: "legs", label: "Between cities", text: formatWhole(money(r.cost.intercity, cur)), tiers: null, source: sourceText(r.partSources.intercity), minor: r.cost.intercity },
+    { key: "lodging", label: "Lodging", text: whole(r.cost.lodging, cur), tiers: tiers(r.cost.lodgingRange, cur), source: sourceText(r.partSources.lodging), minor: r.cost.lodging },
+    { key: "daily", label: "Daily spend", text: whole(r.cost.daily, cur), tiers: tiers(r.cost.dailyRange, cur), source: sourceText(r.partSources.daily), minor: r.cost.daily },
   ];
   const over = r.budget?.overBudget ?? false;
   return {
@@ -162,7 +170,8 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
     endISO: r.endDate,
     travelMinutes: r.travelMinutes,
     travel: formatDuration(r.travelMinutes),
-    price: `${range(r.cost.range.low, r.cost.range.high, cur)} per person`,
+    price: `${whole(r.cost.total, cur)} per person`,
+    priceTiers: tiers(r.cost.range, cur),
     priceMinor: r.cost.total,
     parts,
     sources: sourceText(r.sources),

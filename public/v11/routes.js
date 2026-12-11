@@ -255,8 +255,9 @@
 
   function livePartsHTML(r) {
     return '<details class="route-parts"><summary>What is in this number</summary><dl class="route-facts">' + r.parts.map(function (p) {
-      return '<div class="route-facts__row"><dt class="route-facts__k">' + LChrome.esc(p.label) + '</dt><dd class="route-facts__v">' + LChrome.esc(p.text) +
-        (p.source ? ' <span class="route-src">' + LChrome.esc(p.source) + '</span>' : '') + '</dd></div>';
+      var src = p.source ? ' <span class="route-src">' + LChrome.esc(p.source) + '</span>' : '';
+      if (p.tiers) return '<div class="route-facts__row route-facts__row--tiers"><dt class="route-facts__k">' + LChrome.esc(p.label) + '</dt><dd class="route-facts__v">' + LChrome.tiersHTML(p.tiers) + src + '</dd></div>';
+      return '<div class="route-facts__row"><dt class="route-facts__k">' + LChrome.esc(p.label) + '</dt><dd class="route-facts__v">' + LChrome.esc(p.text) + src + '</dd></div>';
     }).join('') + '</dl></details>';
   }
 
@@ -275,7 +276,7 @@
         '<div class="route-map" id="route-map-' + r.n + '" data-label="Schematic route map for Route ' + r.n + '"></div>' +
         '<dl class="route-facts">' +
           '<div class="route-facts__row"><dt class="route-facts__k">Dates</dt><dd class="route-facts__v">' + LChrome.esc(r.dates) + ', ' + r.nights + ' nights</dd></div>' +
-          '<div class="route-facts__row"><dt class="route-facts__k">Cost</dt><dd class="route-facts__v">' + LChrome.esc(r.price) + '</dd></div>' +
+          '<div class="route-facts__row"><dt class="route-facts__k">Estimated cost</dt><dd class="route-facts__v">' + LChrome.costHTML(r.price, r.priceTiers) + '</dd></div>' +
           '<div class="route-facts__row"><dt class="route-facts__k">In transit</dt><dd class="route-facts__v">' + LChrome.esc(r.travel) + '</dd></div>' +
           (r.topCities ? '<div class="route-facts__row"><dt class="route-facts__k">Your top cities</dt><dd class="route-facts__v">' + LChrome.esc(r.topCities) + '</dd></div>' : '') +
         '</dl>' + (r.tradeoff ? '<p class="route-note">' + LChrome.esc(r.tradeoff) + '</p>' : '') + livePartsHTML(r) + liveNotes(r) + budget + liveLegsHTML(r) +

@@ -219,8 +219,9 @@ describe("getRoutesView cost detail", () => {
       const nights = r.totalNights;
       // Every city is stored at 60 / 90 / 140 lodging and 40 / 60 / 90 daily, so the tiers are exact.
       expect(r.cost.lodging).toBe(9_000 * nights);
-      expect(r.cost.lodgingRange).toEqual({ low: 6_000 * nights, high: 14_000 * nights });
-      expect(r.cost.dailyRange).toEqual({ low: 4_000 * nights, high: 9_000 * nights });
+      expect(r.cost.lodgingRange).toEqual({ low: 6_000 * nights, typical: 9_000 * nights, high: 14_000 * nights });
+      expect(r.cost.dailyRange).toEqual({ low: 4_000 * nights, typical: r.cost.daily, high: 9_000 * nights });
+      expect(r.cost.range.typical).toBe(r.cost.total);
       expect(r.cost.range.low).toBe(r.cost.total - 3_000 * nights - 2_000 * nights);
       expect(r.cost.range.high).toBe(r.cost.total + 5_000 * nights + 3_000 * nights);
       expect(r.partSources).toEqual({ international: ["live"], intercity: ["live"], lodging: ["live"], daily: ["estimate"] });
@@ -432,11 +433,18 @@ describe("v11 Routes and Lab payloads", () => {
     for (const s of first.stops) expect(live.cities[s.code]?.destId).toBe(s.destId);
     expect(first.parts.map((p) => p.key)).toEqual(["flights", "legs", "lodging", "daily"]);
     expect(first.parts.reduce((n, p) => n + p.minor, 0)).toBe(first.priceMinor);
-    expect(first.price).toMatch(/^(US)?\$[\d,]+ to (US)?\$[\d,]+ per person$/);
+    expect(first.price).toMatch(/^(US)?\$[\d,]+ per person$/);
+    // Typical leads; Low and High come from the server and bracket it.
+    expect(first.priceTiers).not.toBeNull();
+    expect(first.priceTiers!.typical).toBe(first.price.replace(" per person", ""));
+    expect(first.parts[0]!.tiers).toBeNull();
+    const lodgingTiers = first.parts.find((p) => p.key === "lodging")!.tiers;
+    expect(lodgingTiers).not.toBeNull();
+    expect(lodgingTiers!.typical).toBe(first.parts.find((p) => p.key === "lodging")!.text);
     const byKey = Object.fromEntries(first.parts.map((p) => [p.key, p]));
     expect(byKey.lodging!.source).toBe("Saved quote");
     expect(byKey.daily!.source).toBe("Estimate");
-    expect(byKey.lodging!.text).toContain(" to ");
+    expect(byKey.lodging!.tiers).not.toBeNull();
     expect(first.legs.every((l) => l.fromId && l.toId && l.minutes > 0)).toBe(true);
     expect(osaka).toBeTruthy();
     expect(headlineCost(routes)?.price).toBe(first.price);

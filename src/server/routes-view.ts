@@ -50,9 +50,9 @@ export interface CostView {
   lodging: number;
   daily: number;
   /** The total at the low and high price tiers of lodging and daily spend. Equal to `total` when only one tier is known. */
-  range: { low: number; high: number };
-  lodgingRange: { low: number; high: number };
-  dailyRange: { low: number; high: number };
+  range: { low: number; typical: number; high: number };
+  lodgingRange: { low: number; typical: number; high: number };
+  dailyRange: { low: number; typical: number; high: number };
 }
 
 /** Where each part of the cost came from. A part with no entry has no price behind it. */
@@ -256,8 +256,9 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
     }
     return { low, high };
   };
-  const lodgingRange = tier("lodgingRange", "lodgingPerPersonPerNight");
-  const dailyRange = tier("dailySpendRange", "dailySpendPerPerson");
+  // Typical is the engine's own mid amount, so it matches the route total and ordering.
+  const lodgingRange = { ...tier("lodgingRange", "lodgingPerPersonPerNight"), typical: mine.lodging.amountMinor };
+  const dailyRange = { ...tier("dailySpendRange", "dailySpendPerPerson"), typical: mine.daily.amountMinor };
   const total = mine.total.amountMinor;
   const stopIds = new Set(route.stops.map((s) => s.cityId));
   const picked = (category: CityCostPick["category"]) => l.picks.filter((p) => p.category === category && stopIds.has(p.cityId));
@@ -302,6 +303,7 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
       lodging: mine.lodging.amountMinor,
       daily: mine.daily.amountMinor,
       range: {
+        typical: total,
         low: total - (mine.lodging.amountMinor - lodgingRange.low) - (mine.daily.amountMinor - dailyRange.low),
         high: total + (lodgingRange.high - mine.lodging.amountMinor) + (dailyRange.high - mine.daily.amountMinor),
       },
