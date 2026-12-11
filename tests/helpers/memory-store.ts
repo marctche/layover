@@ -3,6 +3,7 @@
 // service refuses, not that a fake did. Methods a test never reaches throw.
 import { randomUUID } from "node:crypto";
 import { bandForAmount } from "@/domain/budget/bands";
+import type { CityCostRow, PricingStore } from "@/server/pricing-store";
 import type {
   AnswerZone,
   BudgetRow,
@@ -23,7 +24,7 @@ import type {
   WorkspaceStore,
 } from "@/server/store";
 
-type All = Store & PlanningStore & WorkspaceStore;
+type All = Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts">;
 
 interface TripData {
   trip: TripRow;
@@ -37,6 +38,7 @@ interface TripData {
   fixedEvents: FixedEventRow[];
   scenarios: ScenarioRow[];
   quotes: QuoteRow[];
+  cityCosts: CityCostRow[];
 }
 
 export class MemoryDb {
@@ -73,6 +75,7 @@ export class MemoryDb {
       fixedEvents: [],
       scenarios: [],
       quotes: [],
+      cityCosts: [],
     });
     return id;
   }
@@ -165,6 +168,7 @@ export class MemoryDb {
         return true;
       },
       listScenarios: async (t) => db.data(t).scenarios,
+      listCityCosts: async (t) => db.data(t).cityCosts.map((c) => ({ ...c })),
       listQuotes: async (t) => db.data(t).quotes.map((q) => ({ ...q })),
       listCountries: async (t) => db.data(t).countries.map((c) => ({ ...c })),
       insertCountry: async (i) => {
