@@ -1,0 +1,92 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+// The v11 mockup files are the pages. This module serves one template as text/html: it points
+// relative asset URLs at /v11/, points the mockup's inter-page links at the real routes, and
+// injects the live data seam (window.LAYOVER_LIVE) and the URL map (window.LAYOVER_URLS) before
+// the first script. Nothing else in the markup is changed.
+
+export type PageName = "home" | "setup" | "trip" | "routes" | "rank" | "lab";
+
+export interface PageUrls {
+  home: string;
+  setup: string;
+  trip: string;
+  cities: string;
+  rank: string;
+  routes: string;
+  /** Ends in "route=" so the page script can append a route number. */
+  lab: string;
+}
+
+export function urlsFor(tripId?: string): PageUrls {
+  const trip = tripId ? `/trips/${encodeURIComponent(tripId)}` : "/trips";
+  return {
+    home: "/trips",
+    setup: "/trips/new",
+    trip,
+    cities: `${trip}#cities`,
+    rank: `${trip}/rank`,
+    routes: `${trip}/routes`,
+    lab: `${trip}/lab?route=`,
+  };
+}
+
+const templates = new Map<PageName, string>();
+
+async function template(name: PageName): Promise<string> {
+  const hit = templates.get(name);
+  if (hit) return hit;
+  const html = await readFile(path.join(process.cwd(), "src", "ui", "v11", `${name}.html`), "utf8");
+  templates.set(name, html);
+  return html;
+}
+
+/** JSON that is safe inside an inline script element. */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
+const ASSET = /(href|src)="((?:\.\.\/pr-b-v2\/|vendor\/|shared\/)?[A-Za-z0-9_.-]+\.(?:css|js))"/g;
+
+export function rewriteAssets(html: string): string {
+  return html.replace(ASSET, (_m, attr: string, url: string) => `${attr}="/v11/${url.replace(/^\.\.\//, "")}"`);
+}
+
+export function rewriteLinks(html: string, urls: PageUrls): string {
+  return html
+    .replace(/href="trip\.html#cities"/g, `href="${urls.cities}"`)
+    .replace(/href="trip\.html"/g, `href="${urls.trip}"`)
+    .replace(/href="rank\.html"/g, `href="${urls.rank}"`)
+    .replace(/href="routes\.html"/g, `href="${urls.routes}"`)
+    .replace(/href="home\.html"/g, `href="${urls.home}"`)
+    .replace(/href="setup\.html"/g, `href="${urls.setup}"`)
+    .replace(/href="lab\.html\?route=(\d+)"/g, (_m, n: string) => `href="${urls.lab}${n}"`);
+}
+
+export interface RenderOptions {
+  urls: PageUrls;
+  /** Becomes window.LAYOVER_LIVE. Never put another member's budget amount in here. */
+  live: unknown;
+  title?: string;
+  /** Use the full flag set (the mockup's own trimmed set only has five flags). */
+  allFlags?: boolean;
+}
+
+export async function renderPage(name: PageName, opts: RenderOptions): Promise<Response> {
+  let html = await template(name);
+  if (opts.allFlags) html = html.replace('src="vendor/flags-lite.js"', 'src="../pr-b-v2/flags-data.js"');
+  html = rewriteLinks(rewriteAssets(html), opts.urls);
+  if (opts.title) html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${opts.title.replace(/[<>&]/g, "")}, Layover</title>`);
+  const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};</script>\n`;
+  const at = html.search(/<script src=/);
+  html = at < 0 ? html.replace("</body>", `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);
+  return new Response(html, {
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },
+  });
+}
