@@ -272,7 +272,11 @@ async function engineResultFor(store: Services, tripId: string, userId: string, 
   try {
     await store.insertScenario({ tripId, engineVersion: ENGINE_VERSION, inputHash: l.sharedHash, input: l.engineInput, result, ok: result.ok, createdBy: userId });
   } catch (error) {
-    if (!(error instanceof ServiceError && error.code === "conflict")) throw error;
+    // Saving is a cache: a failed write (a concurrent identical insert, a missing secret key,
+    // a database hiccup) must not take the routes page down. The fresh result is still correct.
+    if (!(error instanceof ServiceError && error.code === "conflict")) {
+      console.error("route scenario save failed", { tripId, error: error instanceof Error ? error.message : "unknown" });
+    }
   }
   return result;
 }

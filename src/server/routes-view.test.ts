@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { citiesInCountry } from "@/domain/countries/countries";
 import { MemoryDb } from "../../tests/helpers/memory-store";
 import { ServiceError } from "./errors";
@@ -334,6 +334,17 @@ describe("getRoutesView saved scenarios", () => {
     cost.midMinor += 100;
     await ready(getRoutesView(A, { tripId }, NOW));
     expect(db.data(tripId).scenarios).toHaveLength(3);
+  });
+
+  it("still serves routes when saving the result fails", async () => {
+    const { db, A, tripId } = await world();
+    const failing = { ...A, insertScenario: async () => { throw new Error("SUPABASE_SECRET_KEY missing"); } };
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const view = await ready(getRoutesView(failing, { tripId }, NOW));
+    expect(view.routes.length).toBeGreaterThan(0);
+    expect(db.data(tripId).scenarios).toHaveLength(0);
+    expect(errors).toHaveBeenCalledOnce();
+    errors.mockRestore();
   });
 
   it("never stores a viewer's own mine price, and still uses it for that viewer", async () => {
