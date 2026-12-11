@@ -72,7 +72,7 @@
     var dn = $('#delta-nights');
     dn.hidden = !(changed && diff && diff.nights);
     if (!dn.hidden) dn.textContent = diff.nights;
-    $('#delta-cost').textContent = cur.price;
+    $('#delta-cost').innerHTML = C.costHTML(cur.price, cur.priceTiers);
     var dc = $('#delta-cost-diff');
     var bits = changed && diff ? [diff.cost, diff.travel].filter(Boolean) : [];
     dc.hidden = !bits.length;
@@ -90,7 +90,8 @@
     var rows = { flights: 'bd-flights', legs: 'bd-legs', lodging: 'bd-hotels', daily: 'bd-daily' };
     cur.parts.forEach(function (p) {
       var el = $('#' + rows[p.key]);
-      if (el) el.innerHTML = esc(p.text) + (p.source ? '<span style="display:block;font-size:11px;opacity:.7">' + esc(p.source) + '</span>' : '');
+      if (el) el.parentNode.classList.toggle('breakdown__row--tiers', !!p.tiers);
+      if (el) el.innerHTML = (p.tiers ? C.tiersHTML(p.tiers) : esc(p.text)) + (p.source ? '<span style="display:block;font-size:11px;opacity:.7">' + esc(p.source) + '</span>' : '');
     });
 
     var extra = $('#lab-extra');

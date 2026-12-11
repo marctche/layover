@@ -459,3 +459,18 @@
 .miss__state { font-size: 12px; color: #5f5f58; }
 .miss__state[data-state="priced"], .miss__state[data-state="done"] { color: #1f6b3a; }
 .price-problem { color: #5f5f58; }
+
+/* Low, Typical, High: three labelled numbers, Typical emphasised. Wraps under the label at narrow widths. */
+.tiers { display: inline-grid; grid-template-columns: repeat(3, auto); gap: 2px 14px; text-align: right; }
+.tiers__c { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.tiers__k { font-size: 10px; font-weight: 400; color: var(--muted-fg); line-height: 1.3; }
+.tiers__v { font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tiers__c--typ .tiers__k { color: var(--fg); font-weight: 600; }
+.tiers__c--typ .tiers__v { font-size: 14px; font-weight: 700; }
+.cost-main { display: block; font-weight: 700; }
+.cost-per { font-weight: 400; font-size: 12px; color: var(--muted-fg); }
+.cost-range { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 12px; font-size: 11px; font-weight: 400; color: var(--muted-fg); }
+@media (max-width: 480px) {
+  .route-facts__row--tiers { flex-wrap: wrap; }
+  .route-facts__row--tiers .route-facts__v { flex: 1 0 100%; display: flex; flex-direction: column; align-items: flex-end; }
+}

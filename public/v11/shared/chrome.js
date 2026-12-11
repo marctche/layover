@@ -294,7 +294,21 @@
       (lines || gaps ? '<ul>' + lines + gaps + '</ul>' : '') + flights + (details ? '<ul>' + details + '</ul>' : '') + still + act + '</div>';
   }
 
+  /* Low, Typical, High from the server's tiers {low, typical, high}. Typical is emphasised. */
+  function tiersHTML(t) {
+    function cell(k, label, v) { return '<span class="tiers__c tiers__c--' + k + '"><span class="tiers__k">' + label + '</span><span class="tiers__v">' + esc(v) + '</span></span>'; }
+    return '<span class="tiers">' + cell('low', 'Low', t.low) + cell('typ', 'Typical', t.typical) + cell('high', 'High', t.high) + '</span>';
+  }
+  /* A headline cost: the typical figure large, Low and High small under it. */
+  function costHTML(text, t) {
+    if (!t) return esc(text);
+    return '<span class="cost-main">' + esc(t.typical) + ' <span class="cost-per">per person</span></span>' +
+      '<span class="cost-range"><span>Low ' + esc(t.low) + '</span><span>High ' + esc(t.high) + '</span></span>';
+  }
+
   g.LChrome = {
+    tiersHTML: tiersHTML,
+    costHTML: costHTML,
     emptyHTML: emptyHTML,
     pricingRows: pricingRows,
     watchPricing: watchPricing,
