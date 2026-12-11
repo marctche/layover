@@ -211,6 +211,48 @@ describe("pricing_runs", () => {
   });
 });
 
+describe("one active pricing run per trip", () => {
+  const insert = (status: string) => attempt(c, "insert into public.pricing_runs (trip_id, reason, status) values ($1, 'manual_refresh', $2)", [s.tripId, status]);
+
+  it("refuses a second queued or running run for the same trip, however it was started", async () => {
+    await asAdmin(c);
+    expect((await insert("queued")).error).toBeUndefined();
+    await c.query("savepoint a");
+    expect((await insert("running")).error?.code).toBe("23505");
+    await c.query("rollback to savepoint a");
+    expect((await insert("queued")).error?.code).toBe("23505");
+  });
+
+  it("allows a new run once the first has finished, and one active run on another trip", async () => {
+    await asAdmin(c);
+    const first = (await c.query("insert into public.pricing_runs (trip_id, reason, status) values ($1, 'scheduled', 'running') returning id", [s.tripId])).rows[0].id as string;
+    await c.query("update public.pricing_runs set status = 'failed' where id = $1", [first]);
+    expect((await insert("running")).error).toBeUndefined();
+    const other = (await c.query("insert into public.trips (name, base_currency, created_by) values ('Other', 'USD', $1) returning id", [s.outsider])).rows[0].id as string;
+    expect((await attempt(c, "insert into public.pricing_runs (trip_id, reason, status) values ($1, 'scheduled', 'running')", [other])).error).toBeUndefined();
+  });
+});
+
+describe("deleting a profile", () => {
+  it("removes the member's own manual and mine prices, keeps shared manual quotes and machine rows", async () => {
+    await asUser(c, s.bob);
+    await c.query(INSERT_QUOTE, [s.tripId, tokyo, seoul, "manual", "mine", s.bob]);
+    const sharedQuote = (await c.query(INSERT_QUOTE, [s.tripId, tokyo, seoul, "manual", "shared", s.bob])).rows[0].id as string;
+    await c.query(INSERT_COST, cost(s.bob));
+    await c.query(INSERT_COST, cost(s.bob, "manual", "mine"));
+    await asAdmin(c);
+    await c.query("set local role service_role");
+    await c.query(INSERT_QUOTE, [s.tripId, tokyo, seoul, "live", "shared", null]);
+    await asAdmin(c);
+    const del = await attempt(c, "delete from public.profiles where id = $1", [s.bob]);
+    expect(del.error).toBeUndefined();
+    expect(await count("city_costs", `trip_id = '${s.tripId}'`)).toBe(0);
+    expect(await count("quotes", `trip_id = '${s.tripId}' and scope = 'mine'`)).toBe(0);
+    expect(await count("quotes", `trip_id = '${s.tripId}'`)).toBe(2);
+    expect((await c.query("select created_by from public.quotes where id = $1", [sharedQuote])).rows[0].created_by).toBeNull();
+  });
+});
+
 describe("caches", () => {
   const key = "a".repeat(64);
 

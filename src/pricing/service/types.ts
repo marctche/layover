@@ -23,6 +23,10 @@ export interface Caps {
   perTrip: number;
   /** Paid calls across all trips since the start of the UTC day. */
   globalDaily: number;
+  /** Claude requests (lodging and daily spend, retries included) one run may make. Absent: 3 per city. */
+  claudePerRun?: number;
+  /** Trip creations per user per rolling 24 h that may start pricing. Absent: no limit here. */
+  tripCreationsPerUserDay?: number;
 }
 
 export type RunStore = Pick<
@@ -37,6 +41,8 @@ export type RunStore = Pick<
   | "putDailySpend"
   | "insertPricedCityCosts"
   | "insertLiveQuotes"
+  | "latestRunWithReason"
+  | "countTripCreationRuns"
 >;
 
 export interface PricingDeps {
@@ -50,6 +56,8 @@ export interface PricingDeps {
   fx: FxProvider;
   caps: Caps;
   now?: () => Date;
+  /** Where a failed non-essential write is reported (message only, no secrets or model output). Default console.error. */
+  log?: (message: string) => void;
   /** Waits before a retry (default 2 s). Tests pass a no-op. */
   sleep?: (ms: number) => Promise<void>;
 }

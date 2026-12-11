@@ -10,6 +10,7 @@ import { fakeSearch } from "../run.fixtures";
 import { SerpApiTimeoutError, SerpApiUnbilledError } from "../serpapi/client";
 import type { SearchParams } from "../serpapi/client";
 import { LODGING_CACHE_MS, LODGING_PROVIDER, type LodgingProvider, type LodgingResult } from "../lodging/claude";
+import { PricingRunActiveError } from "@/server/pricing-store";
 import { lodgingCacheKey, priceTrip } from "./service";
 import type { PricingDeps, PricingTrip, RunProgress, RunStore } from "./types";
 
@@ -45,8 +46,8 @@ function fakeLodging(result?: (city: string) => LodgingResult | undefined) {
   return { asked, months, provider };
 }
 
-function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: DailySpendRow[] } = {}) {
-  const runs: PricingRunRow[] = [];
+function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: DailySpendRow[]; runs?: Partial<PricingRunRow>[] } = {}) {
+  const runs: (PricingRunRow & { requestedBy?: string | null })[] = (seed.runs ?? []).map((r, i) => ({ id: `seed-${i}`, tripId: "t1", status: "succeeded", reason: "scheduled", searchesUsed: 0, progress: {}, error: null, createdAt: NOW.toISOString(), startedAt: null, finishedAt: null, ...r }));
   const patches: PricingRunPatch[] = [];
   const provider = new Map<string, { text: string; fetchedAt: string; expiresAt: Date }>();
   const cityCosts: (NewPricedCityCost & { tripId: string })[] = [];
@@ -57,9 +58,17 @@ function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: Daily
   const deleted: string[] = [];
   const store: RunStore = {
     async createPricingRun(input) {
-      const row: PricingRunRow = { id: `run-${runs.length + 1}`, tripId: input.tripId, status: "queued", reason: input.reason, searchesUsed: 0, progress: {}, error: null, createdAt: NOW.toISOString(), startedAt: null, finishedAt: null };
+      if (runs.some((r) => r.tripId === input.tripId && (r.status === "queued" || r.status === "running"))) throw new PricingRunActiveError(input.tripId);
+      const row: PricingRunRow & { requestedBy?: string | null } = { id: `run-${runs.length + 1}`, tripId: input.tripId, status: "queued", reason: input.reason, searchesUsed: 0, progress: {}, error: null, createdAt: NOW.toISOString(), startedAt: null, finishedAt: null };
+      row.requestedBy = input.requestedBy;
       runs.push(row);
       return row;
+    },
+    async latestRunWithReason(tripId, reason, excludeId) {
+      return [...runs].reverse().find((r) => r.tripId === tripId && r.reason === reason && r.id !== excludeId) ?? null;
+    },
+    async countTripCreationRuns(userId) {
+      return runs.filter((r) => r.reason === "trip_created" && r.requestedBy === userId && r.error !== "refused").length;
     },
     async updatePricingRun(id, patch) {
       patches.push(structuredClone(patch));
@@ -811,4 +820,158 @@ describe("retry once", () => {
     expect(progressOf(out).cities.barcelona?.dailySpend).toBe("missing");
   });
 
+});
+
+describe("one run per trip", () => {
+  it("refuses to start while another run holds the trip, before spending anything", async () => {
+    const h = harness({ store: { runs: [{ status: "running", reason: "scheduled" }] } });
+    await expect(priceTrip(h.deps, { ...request, reason: "manual_refresh" })).rejects.toBeInstanceOf(PricingRunActiveError);
+    expect(h.calls).toHaveLength(0);
+    expect(h.spend.asked).toHaveLength(0);
+    expect(h.lodging.asked).toHaveLength(0);
+  });
+
+  it("lets only one of two simultaneous manual refreshes spend", async () => {
+    const mem = memoryStore();
+    const a = harness({ mem });
+    const b = harness({ mem });
+    const manual = { ...request, reason: "manual_refresh" as const };
+    const [x, y] = await Promise.allSettled([priceTrip(a.deps, manual), priceTrip(b.deps, manual)]);
+    expect([x.status, y.status].sort()).toEqual(["fulfilled", "rejected"]);
+    expect(a.calls.length + b.calls.length).toBeGreaterThan(0);
+    expect(a.calls.length === 0 || b.calls.length === 0).toBe(true);
+  });
+});
+
+describe("manual refresh cooldown, enforced with the run slot held", () => {
+  const manual = { ...request, reason: "manual_refresh" as const };
+  it("refuses a manual run when another counted one started within the hour, spending nothing", async () => {
+    const h = harness({ store: { runs: [{ reason: "manual_refresh", status: "succeeded", createdAt: new Date(NOW.getTime() - 600_000).toISOString() }] } });
+    const out = await priceTrip(h.deps, manual);
+    expect(out.status).toBe("failed");
+    expect(out.searchesUsed).toBe(0);
+    expect(h.calls).toHaveLength(0);
+    expect(h.mem.runs.at(-1)?.error).toBe("refused");
+  });
+
+  it("a failed earlier manual run that spent nothing does not block, one that paid does", async () => {
+    const recent = new Date(NOW.getTime() - 600_000).toISOString();
+    const free = harness({ store: { runs: [{ reason: "manual_refresh", status: "failed", searchesUsed: 0, createdAt: recent }] } });
+    expect((await priceTrip(free.deps, manual)).status).not.toBe("failed");
+    const paid = harness({ store: { runs: [{ reason: "manual_refresh", status: "failed", searchesUsed: 3, createdAt: recent }] } });
+    expect((await priceTrip(paid.deps, manual)).searchesUsed).toBe(0);
+    expect(paid.calls).toHaveLength(0);
+  });
+
+  it("allows a manual run once the hour has passed", async () => {
+    const h = harness({ store: { runs: [{ reason: "manual_refresh", status: "succeeded", createdAt: new Date(NOW.getTime() - 3_700_000).toISOString() }] } });
+    expect((await priceTrip(h.deps, manual)).status).toBe("succeeded");
+  });
+});
+
+describe("trip creations per user", () => {
+  it("refuses pricing for a user past the daily limit, counting only runs that were not refused", async () => {
+    const mem = memoryStore();
+    const caps = { tripCreationsPerUserDay: 2 };
+    const first = await priceTrip(harness({ mem, caps }).deps, request);
+    const second = await priceTrip(harness({ mem, caps }).deps, request);
+    const third = harness({ mem, caps });
+    const out = await priceTrip(third.deps, request);
+    expect([first.status, second.status]).not.toContain("failed");
+    expect(out.status).toBe("failed");
+    expect(third.calls).toHaveLength(0);
+    expect(third.spend.asked).toHaveLength(0);
+    // Refused rows do not pile up against the user: a fourth is refused for the same reason, not a larger count.
+    expect(mem.runs.filter((r) => r.error === "refused")).toHaveLength(1);
+  });
+
+  it("does not limit another user", async () => {
+    const mem = memoryStore();
+    const caps = { tripCreationsPerUserDay: 1 };
+    await priceTrip(harness({ mem, caps }).deps, request);
+    const other = harness({ mem, caps });
+    expect((await priceTrip(other.deps, { ...request, requestedBy: "u2" })).status).toBe("succeeded");
+  });
+});
+
+describe("Claude call cap", () => {
+  it("allows 3 Claude requests per city by default and stops lodging when they run out", async () => {
+    // Daily spend fails twice per city, so each city wants 2 daily + 2 lodging attempts.
+    const spend = fakeDailySpend(() => ({ status: "missing", reason: "Claude request failed" }));
+    const lodging = fakeLodging(() => ({ status: "missing", reason: "Claude request failed" }));
+    const h = harness({ dailySpend: spend, lodging });
+    const out = await priceTrip(h.deps, request);
+    expect(spend.asked.length + lodging.asked.length).toBeLessThanOrEqual(3 * CITIES.length);
+    expect(out.progress.claudeCapReached).toBe(true);
+  });
+
+  it("honours an explicit cap exactly while every city's parts run side by side", async () => {
+    const h = harness({ caps: { claudePerRun: 4 } });
+    const out = await priceTrip(h.deps, request);
+    expect(h.spend.asked.length + h.lodging.asked.length).toBe(4);
+    expect(out.progress.claudeCalls).toBe(4);
+    expect(out.progress.claudeCapReached).toBe(true);
+  });
+
+  it("a normal run (one lodging and one daily-spend request per city) stays under the default", async () => {
+    const h = harness();
+    const out = await priceTrip(h.deps, request);
+    expect(h.spend.asked.length + h.lodging.asked.length).toBe(2 * CITIES.length);
+    expect(out.progress.claudeCapReached).toBeUndefined();
+  });
+});
+
+describe("a failed write does not lose paid results", () => {
+  it("keeps going when the cache writes fail, logs without the model output, and still saves the prices", async () => {
+    const h = harness();
+    const logs: string[] = [];
+    h.deps.log = (m) => void logs.push(m);
+    h.mem.store.putDailySpend = async () => {
+      throw Object.assign(new Error("secret-ish detail"), { code: "XX000" });
+    };
+    h.mem.store.putProviderResponse = async () => {
+      throw new Error("db down");
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).toBe("succeeded");
+    expect(h.mem.cityCosts.filter((c) => c.category === "daily_spend")).toHaveLength(CITIES.length);
+    expect(h.mem.cityCosts.filter((c) => c.category === "lodging")).toHaveLength(CITIES.length);
+    expect(h.mem.quotes.length).toBeGreaterThan(0);
+    expect(logs.length).toBeGreaterThan(0);
+    expect(logs.join("\n")).not.toMatch(/secret-ish|example\.com|fake-model/);
+  });
+
+  it("marks one part missing, not the whole run, when a result write fails", async () => {
+    const h = harness();
+    const real = h.mem.store.insertPricedCityCosts;
+    h.mem.store.insertPricedCityCosts = async (tripId, rows) => {
+      if (rows[0]?.destinationId === "rome" && rows[0].category === "lodging") throw new Error("write failed");
+      return real(tripId, rows);
+    };
+    h.deps.log = () => {};
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).toBe("partial");
+    expect(out.progress.cities.rome?.lodging).toBe("missing");
+    expect(out.progress.cities.paris?.lodging).toBe("priced");
+  });
+
+  it("counts the searches already made when the flights run throws", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    let n = 0;
+    h.deps.search = async (p) => {
+      n++;
+      const r = await real(p);
+      return r;
+    };
+    // The quotes write fails after the paid searches: the spend must still be on the record.
+    h.mem.store.insertLiveQuotes = async () => {
+      throw new Error("db down");
+    };
+    h.deps.log = () => {};
+    const out = await priceTrip(h.deps, request);
+    expect(n).toBeGreaterThan(0);
+    expect(h.mem.runs.at(-1)?.searchesUsed).toBe(out.searchesUsed);
+    expect(out.searchesUsed).toBeGreaterThanOrEqual(n);
+  });
 });
