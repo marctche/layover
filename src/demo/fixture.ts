@@ -26,7 +26,7 @@ export const MEMBERS: DemoMember[] = [
   { id: "jordan", name: "Jordan", coordinator: true, hue: 25, ceiling: 7500 },
   { id: "alex", name: "Alex", coordinator: false, hue: 250, ceiling: 7000 },
   { id: "casey", name: "Casey", coordinator: false, hue: 80, ceiling: 6800 },
-  { id: "sam", name: "Sam", coordinator: false, hue: 165, ceiling: 6600 },
+  { id: "sam", name: "Sam", coordinator: false, hue: 165, ceiling: 6050 },
 ];
 
 export const PRESENTER: MemberId = "sam";
@@ -53,12 +53,12 @@ export interface DemoCity {
 }
 
 export const CITIES: DemoCity[] = [
-  { code: "TYO", id: "tokyo", name: "Tokyo", cc: "JP", country: "Japan", lng: 139.69, lat: 35.69, minNights: 3, maxNights: 6, pinned: true, lodging: [85, 125, 200], daily: [60, 85, 130], blurb: "Neighbourhood after neighbourhood, each with its own pace.", hues: [20, 350] },
-  { code: "SEL", id: "seoul", name: "Seoul", cc: "KR", country: "South Korea", lng: 126.98, lat: 37.57, minNights: 2, maxNights: 5, pinned: false, lodging: [65, 95, 150], daily: [50, 70, 110], blurb: "Palaces by day, late food markets by night.", hues: [250, 200] },
-  { code: "BJS", id: "beijing", name: "Beijing", cc: "CN", country: "China", lng: 116.4, lat: 39.9, minNights: 2, maxNights: 5, pinned: false, lodging: [45, 70, 120], daily: [35, 50, 85], blurb: "Imperial scale, hutong lanes and a very long wall.", hues: [30, 60] },
-  { code: "CKG", id: "chongqing", name: "Chongqing", cc: "CN", country: "China", lng: 106.55, lat: 29.56, minNights: 2, maxNights: 4, pinned: false, lodging: [35, 55, 90], daily: [28, 40, 65], blurb: "A mountain city of bridges, river views and hotpot.", hues: [160, 130] },
-  { code: "SZX", id: "shenzhen", name: "Shenzhen", cc: "CN", country: "China", lng: 114.06, lat: 22.54, minNights: 2, maxNights: 4, pinned: false, lodging: [40, 60, 100], daily: [30, 45, 75], blurb: "Fast, young and a short train ride from Hong Kong.", hues: [200, 170] },
-  { code: "HKG", id: "hong-kong", name: "Hong Kong", cc: "HK", country: "Hong Kong", lng: 114.17, lat: 22.32, minNights: 2, maxNights: 5, pinned: true, lodging: [90, 130, 210], daily: [55, 80, 125], blurb: "Harbour, hills and the wedding dinner that fixes the dates.", hues: [340, 310] },
+  { code: "TYO", id: "tokyo", name: "Tokyo", cc: "JP", country: "Japan", lng: 139.69, lat: 35.69, minNights: 3, maxNights: 6, pinned: true, lodging: [35, 80, 180], daily: [40, 85, 150], blurb: "Neighbourhood after neighbourhood, each with its own pace.", hues: [20, 350] },
+  { code: "SEL", id: "seoul", name: "Seoul", cc: "KR", country: "South Korea", lng: 126.98, lat: 37.57, minNights: 2, maxNights: 5, pinned: false, lodging: [25, 60, 140], daily: [30, 65, 120], blurb: "Palaces by day, late food markets by night.", hues: [250, 200] },
+  { code: "BJS", id: "beijing", name: "Beijing", cc: "CN", country: "China", lng: 116.4, lat: 39.9, minNights: 2, maxNights: 5, pinned: false, lodging: [18, 45, 110], daily: [25, 50, 100], blurb: "Imperial scale, hutong lanes and a very long wall.", hues: [30, 60] },
+  { code: "CKG", id: "chongqing", name: "Chongqing", cc: "CN", country: "China", lng: 106.55, lat: 29.56, minNights: 2, maxNights: 4, pinned: false, lodging: [15, 35, 80], daily: [20, 40, 80], blurb: "A mountain city of bridges, river views and hotpot.", hues: [160, 130] },
+  { code: "SZX", id: "shenzhen", name: "Shenzhen", cc: "CN", country: "China", lng: 114.06, lat: 22.54, minNights: 2, maxNights: 4, pinned: false, lodging: [20, 45, 100], daily: [25, 45, 90], blurb: "Fast, young and a short train ride from Hong Kong.", hues: [200, 170] },
+  { code: "HKG", id: "hong-kong", name: "Hong Kong", cc: "HK", country: "Hong Kong", lng: 114.17, lat: 22.32, minNights: 2, maxNights: 5, pinned: true, lodging: [35, 90, 200], daily: [40, 80, 150], blurb: "Harbour, hills and the wedding dinner that fixes the dates.", hues: [340, 310] },
 ];
 
 export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-17", endDate: "2027-04-17", label: "Wedding dinner" };

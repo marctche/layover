@@ -17,6 +17,7 @@
     M.days.forEach(function (d, i) { (plans[key(i)] || []).forEach(function (id) { if (actById[id]) n += actById[id].cost; }); });
     return n;
   }
+  function perUnit(t, n) { return n ? money(Math.round(t[0] / n)) + ' to ' + money(Math.round(t[2] / n)) : ''; }
   function tier(t) { return '<span class="cc-tiers"><span><i>Low</i>' + money(t[0]) + '</span><span class="is-typ"><i>Typical</i>' + money(t[1]) + '</span><span><i>High</i>' + money(t[2]) + '</span></span>'; }
 
   function header() {
@@ -37,8 +38,8 @@
     var typ = c.lodging[1] + c.daily[1] + act + c.transport.amount;
     return '<section class="cc-card" aria-labelledby="cc-cost-h"><div class="cc-card__top"><h2 id="cc-cost-h">Cost per person</h2><span class="badge badge--outline">Demo prices</span></div>' +
       '<dl class="cc-rows">' +
-      '<div><dt>Lodging<small>' + c.nights + ' nights</small></dt><dd>' + tier(c.lodging) + '</dd></div>' +
-      '<div><dt>Daily spend<small>' + c.nights + ' days</small></dt><dd>' + tier(c.daily) + '</dd></div>' +
+      '<div><dt>Lodging<small>' + c.nights + ' nights, per night ' + perUnit(c.lodging, c.nights) + '</small></dt><dd>' + tier(c.lodging) + '</dd></div>' +
+      '<div><dt>Daily spend<small>' + c.nights + ' days, per day ' + perUnit(c.daily, c.nights) + '</small></dt><dd>' + tier(c.daily) + '</dd></div>' +
       '<div><dt>Activities<small>' + (act ? 'what you planned' : 'none planned yet') + '</small></dt><dd><span class="cc-one">' + money(act) + '</span></dd></div>' +
       '<div><dt>Getting here<small>' + esc(c.transport.text) + '</small></dt><dd><span class="cc-one">' + money(c.transport.amount) + '</span></dd></div>' +
       '</dl><p class="cc-total"><span>Typical total for this city</span><b id="cc-total">' + money(typ) + '</b></p></section>';
