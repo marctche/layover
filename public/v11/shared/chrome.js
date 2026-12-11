@@ -219,6 +219,12 @@
     /* Account menu */
     var meBtn = $('#me-btn'), meMenu = $('#me-menu');
     if (meBtn && meMenu) {
+      var who = T && T.isLive && T.person(T.viewer);
+      if (who) {
+        var av = meBtn.querySelector('.avatar'); if (av) { av.textContent = who.name.charAt(0); av.style.setProperty('--h', who.hue); }
+        meBtn.setAttribute('aria-label', 'Your account, ' + who.name);
+        var strong = meMenu.querySelector('.menu__strong'); if (strong) strong.textContent = who.name;
+      }
       meBtn.addEventListener('click', function () { openFloat(meBtn, meMenu, { align: 'end' }); });
     }
 
