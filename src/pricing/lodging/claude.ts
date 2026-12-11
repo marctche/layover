@@ -1,19 +1,23 @@
-// Nightly room rates per city from Claude, no web search: a model estimate, never a live quote.
-// The model reports USD per room (two people) in three tiers; our code converts to the trip
-// currency (see ../fx). Anything that fails validation is `missing`, never zero.
+// Nightly room rates per city and month from Claude with the web search tool: a grounded estimate,
+// never a live quote. The model reports USD per room (two people) in three tiers; our code converts
+// to the trip currency (see ../fx). Anything that fails validation is `missing`, never zero.
 import { z } from "zod";
-import { DAILY_SPEND_MODEL, KEY_REJECTED, type SpendClient } from "../daily-spend/claude";
+import { DAILY_SPEND_MAX_SEARCHES, DAILY_SPEND_MODEL, DAILY_SPEND_TIMEOUT_MS, KEY_REJECTED, type SpendClient } from "../daily-spend/claude";
+import { referenceBand } from "./reference";
 
 export const LODGING_PROVIDER = "claude_lodging_estimate";
-/** An estimate for a city and year is reused this long. */
+/** An estimate for a city and month is reused this long. */
 export const LODGING_CACHE_MS = 90 * 24 * 3600 * 1000;
-export const LODGING_TIMEOUT_MS = 30_000;
-const MAX_TOKENS = 1024;
+/** Web search makes the request slow, so it gets the same limit as daily spend. */
+export const LODGING_TIMEOUT_MS = DAILY_SPEND_TIMEOUT_MS;
+/** Lodging needs fewer searches than daily spend: one or two price pages per tier. */
+export const LODGING_MAX_SEARCHES = Math.min(3, DAILY_SPEND_MAX_SEARCHES);
+const MAX_TOKENS = 4096;
 /** A room for two outside this USD range per night is treated as a bad answer, not a price. */
-export const MIN_ROOM_USD = 8;
-export const MAX_ROOM_USD = 5000;
+export const MIN_ROOM_USD = 12;
+export const MAX_ROOM_USD = 3000;
 /** A high tier more than this many times the low tier is not a believable spread. */
-export const MAX_SPREAD = 15;
+export const MAX_SPREAD = 12;
 const TIMED_OUT = "timed out";
 
 /** Rates are USD per room per night; a room sleeps two. */
@@ -23,6 +27,10 @@ export interface LodgingEstimate {
   highUsd: number;
   /** One line per tier saying what it assumes. */
   basis: { low: string; typical: string; high: string };
+  /** Pages the figures came from. */
+  sources: string[];
+  /** Calendar month (1 to 12) the rates are for. */
+  month: number;
   model: string;
   fetchedAt: string;
 }
@@ -30,7 +38,7 @@ export interface LodgingEstimate {
 export type LodgingResult = { status: "ok"; estimate: LodgingEstimate } | { status: "missing"; reason: string };
 
 export interface LodgingProvider {
-  estimate(req: { city: string; year: number }): Promise<LodgingResult>;
+  estimate(req: { city: string; year: number; month: number }): Promise<LodgingResult>;
 }
 
 const basisLine = z.string().trim().min(1).max(200);
@@ -39,14 +47,20 @@ const replySchema = z.object({
   typical: z.number().positive().finite(),
   high: z.number().positive().finite(),
   basis: z.object({ low: basisLine, typical: basisLine, high: basisLine }),
+  sources: z.array(z.url({ protocol: /^https?$/ })).min(1).max(10),
 });
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+export const monthName = (month: number): string => MONTHS[month - 1] ?? "";
+
 const SYSTEM = [
-  "You estimate the nightly price of one room for two people in a city, in US dollars, for the given year.",
-  "Tiers: low is a hostel (two dorm beds or a private hostel room); typical is a mid-range Airbnb (one bedroom) or a 3-star hotel; high is a 4-star hotel.",
-  "Use typical shoulder-season prices, taxes included. Do not browse; give your best estimate.",
-  "Reply with only a JSON object: {\"low\": number, \"typical\": number, \"high\": number, \"basis\": {\"low\": string, \"typical\": string, \"high\": string}}.",
-  "Each basis is one short line saying what the tier assumes. low <= typical <= high, all above zero.",
+  "You estimate the price of ONE room for TWO people for ONE night in a city, in US dollars, for a given month and year.",
+  "Use web search (Booking.com, Hostelworld, Airbnb, Expedia or similar) and base the figures on current prices you find for that month, so seasonality and local events count. Do not answer from memory.",
+  "Prices are per room per night, not per person and not for the whole stay. Include taxes and fees. If a source shows another currency, convert it to US dollars at the current rate.",
+  "Tiers: low is a hostel (a private hostel room, or two dorm beds); typical is an Airbnb or a cheaper to mid-range hotel; high is a nicer bed and breakfast, a hotel in a nicer area, or a really nice hotel.",
+  "Scale example, for format only and not for this city: Lisbon in May is low 55, typical 120, high 260.",
+  "Reply with only a JSON object: {\"low\": number, \"typical\": number, \"high\": number, \"basis\": {\"low\": string, \"typical\": string, \"high\": string}, \"sources\": [URLs you used]}.",
+  "Each basis is one short line saying what the tier assumes. low <= typical <= high, all above zero, all US dollars per room per night. If you cannot find supported figures, reply {}.",
 ].join(" ");
 
 function extractJson(text: string): unknown {
@@ -63,10 +77,13 @@ function extractJson(text: string): unknown {
 }
 
 /** Checks the three rates; returns why they are unusable, or null. */
-export function lodgingRatesProblem(low: number, typical: number, high: number): string | null {
+export function lodgingRatesProblem(low: number, typical: number, high: number, city?: string): string | null {
   if (!(low <= typical && typical <= high)) return "Rates are not ordered low <= typical <= high";
   if (low < MIN_ROOM_USD || high > MAX_ROOM_USD) return "Rates are outside a believable range";
   if (high > low * MAX_SPREAD) return "Rates spread too wide to be believable";
+  if (!(high > low)) return "Rates are identical across tiers";
+  const band = city ? referenceBand(city) : null;
+  if (band && (typical < band.min || typical > band.max)) return "Typical rate is outside what is believable for this city";
   return null;
 }
 
@@ -76,7 +93,7 @@ export function createLodgingProvider(deps: { client: SpendClient; now?: () => D
   const missing = (reason: string): LodgingResult => ({ status: "missing", reason });
 
   return {
-    async estimate({ city, year }) {
+    async estimate({ city, year, month }) {
       let res;
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +105,11 @@ export function createLodgingProvider(deps: { client: SpendClient; now?: () => D
       });
       try {
         const call = deps.client.messages.create(
-          { model: DAILY_SPEND_MODEL, max_tokens: MAX_TOKENS, system: SYSTEM, messages: [{ role: "user", content: `City: ${city}. Year: ${year}. Estimate nightly room rates.` }] },
+          { model: DAILY_SPEND_MODEL, max_tokens: MAX_TOKENS,
+            system: SYSTEM,
+            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: LODGING_MAX_SEARCHES }],
+            messages: [{ role: "user", content: `City: ${city}. Month: ${monthName(month)} ${year}. Estimate the nightly price of a room for two in each tier.` }],
+          },
           { signal: controller.signal },
         );
         call.catch(() => undefined);
@@ -108,9 +129,9 @@ export function createLodgingProvider(deps: { client: SpendClient; now?: () => D
       const parsed = replySchema.safeParse(extractJson(text));
       if (!parsed.success) return missing("Claude output failed validation");
       const d = parsed.data;
-      const problem = lodgingRatesProblem(d.low, d.typical, d.high);
+      const problem = lodgingRatesProblem(d.low, d.typical, d.high, city);
       if (problem) return missing(problem);
-      return { status: "ok", estimate: { lowUsd: d.low, typicalUsd: d.typical, highUsd: d.high, basis: d.basis, model: DAILY_SPEND_MODEL, fetchedAt: now().toISOString() } };
+      return { status: "ok", estimate: { lowUsd: d.low, typicalUsd: d.typical, highUsd: d.high, basis: d.basis, sources: d.sources, month, model: DAILY_SPEND_MODEL, fetchedAt: now().toISOString() } };
     },
   };
 }

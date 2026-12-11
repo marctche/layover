@@ -29,18 +29,20 @@ const CITIES = Object.keys(trip.places);
 /** Always answers with the same room-rate estimate in USD, counts requests. */
 function fakeLodging(result?: (city: string) => LodgingResult | undefined) {
   const asked: string[] = [];
+  const months: number[] = [];
   const provider: LodgingProvider = {
-    async estimate({ city }) {
+    async estimate({ city, month }) {
       asked.push(city);
+      months.push(month);
       return (
         result?.(city) ?? {
           status: "ok",
-          estimate: { lowUsd: 80, typicalUsd: 160, highUsd: 240, basis: { low: "hostel private room", typical: "3-star hotel", high: "4-star hotel" }, model: "fake-model", fetchedAt: NOW.toISOString() },
+          estimate: { lowUsd: 80, typicalUsd: 160, highUsd: 240, basis: { low: "hostel private room", typical: "3-star hotel", high: "4-star hotel" }, sources: ["https://example.com/rates"], month: 4, model: "fake-model", fetchedAt: NOW.toISOString() },
         }
       );
     },
   };
-  return { asked, provider };
+  return { asked, months, provider };
 }
 
 function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: DailySpendRow[] } = {}) {
@@ -190,6 +192,11 @@ describe("lodging", () => {
     // 1 USD = 1.5 CAD: 80, 160 and 240 USD for one room.
     expect(row).toMatchObject({ lowMinor: 12000, midMinor: 24000, highMinor: 36000, currency: "CAD", source: "estimate", provider: LODGING_PROVIDER, pricedCheckIn: null, pricedCheckOut: null, fxRate: 1.5, expiresAt: null });
     expect(LODGING_PROVIDER).toBe("claude_lodging_estimate");
+    // The estimate is asked for, and cached under, the month the trip starts in.
+    const start = trip.planner.startDate;
+    expect(h.lodging.months).toHaveLength(CITIES.length);
+    expect(h.lodging.months.every((m) => m === Number(start.slice(5, 7)))).toBe(true);
+    expect([...h.mem.provider.keys()].filter((k) => k.startsWith("claude_lodging:v2:")).every((k) => k.endsWith(`:${start.slice(0, 7)}`))).toBe(true);
   });
 
   it("keeps the tier basis in the run progress", async () => {
@@ -267,7 +274,7 @@ describe("lodging", () => {
 
   it("ignores a cached estimate that no longer validates and asks again", async () => {
     const mem = memoryStore();
-    for (const key of ["es-barcelona", "it-rome", "fr-paris"]) mem.provider.set(`claude_lodging:v1:${key}:2026`, { text: "{\"lowUsd\":1}", fetchedAt: NOW.toISOString(), expiresAt: new Date(NOW.getTime() + 1e9) });
+    for (const key of ["es-barcelona", "it-rome", "fr-paris"]) mem.provider.set(`claude_lodging:v2:${key}:${trip.planner.startDate.slice(0, 7)}`, { text: "{\"lowUsd\":1}", fetchedAt: NOW.toISOString(), expiresAt: new Date(NOW.getTime() + 1e9) });
     const h = harness({ mem });
     await priceTrip(h.deps, request);
     expect(h.lodging.asked).toHaveLength(CITIES.length);

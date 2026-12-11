@@ -251,16 +251,18 @@ async function priceLodging(
   const place = trip.places[cityId];
   if (!place) return "missing";
   const year = Number(trip.planner.startDate.slice(0, 4));
-  const key = lodgingCacheKey(place.key, year);
-  // A city's rate for a year moves slowly, so any run (a refresh too) reuses a saved answer.
-  let estimate = await readCachedLodging(deps, key, now());
+  // Rates swing with the season, so the estimate is for the month the trip starts in.
+  const month = Number(trip.planner.startDate.slice(5, 7));
+  const key = lodgingCacheKey(place.key, year, month);
+  // A city's rate for a month moves slowly, so any run (a refresh too) reuses a saved answer.
+  let estimate = await readCachedLodging(deps, key, now(), place.label);
   const fromCache = estimate !== null;
   if (!estimate) {
     // Claude estimate, no SerpApi call: nothing is reserved or counted under the search caps.
-    let res = await deps.lodging.estimate({ city: place.label, year });
+    let res = await deps.lodging.estimate({ city: place.label, year, month });
     if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && !isTimeoutReason(res.reason)) {
       await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
-      res = await deps.lodging.estimate({ city: place.label, year });
+      res = await deps.lodging.estimate({ city: place.label, year, month });
     }
     if (res.status !== "ok") {
       state.notes.push(`lodging: ${res.reason}`);
@@ -297,14 +299,14 @@ async function priceLodging(
   return "priced";
 }
 
-const lodgingCacheKey = (cityKey: string, year: number) => `claude_lodging:v1:${cityKey}:${year}`;
+const lodgingCacheKey = (cityKey: string, year: number, month: number) => `claude_lodging:v2:${cityKey}:${year}-${String(month).padStart(2, "0")}`;
 
-async function readCachedLodging(deps: PricingDeps, key: string, now: Date): Promise<LodgingEstimate | null> {
+async function readCachedLodging(deps: PricingDeps, key: string, now: Date, city: string): Promise<LodgingEstimate | null> {
   const hit = await deps.store.getProviderResponse(key, now);
   if (!hit) return null;
   try {
     const e = JSON.parse(hit.text) as LodgingEstimate;
-    return lodgingRatesProblem(e.lowUsd, e.typicalUsd, e.highUsd) === null && typeof e.fetchedAt === "string" ? e : null;
+    return lodgingRatesProblem(e.lowUsd, e.typicalUsd, e.highUsd, city) === null && typeof e.fetchedAt === "string" ? e : null;
   } catch {
     return null;
   }
