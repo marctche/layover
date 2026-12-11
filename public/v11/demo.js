@@ -76,7 +76,7 @@
     '#demo-bar button{cursor:pointer;width:auto}#demo-bar select{width:auto;min-width:0;margin:0}#demo-bar label{display:flex;align-items:center;gap:6px;padding-left:6px;white-space:nowrap;margin:0}' +
     '#lab-ask .ai-e__eg{position:static!important;display:flex!important;padding:0!important;border:0!important;box-shadow:none!important;background:none!important}#new-leg-note[hidden],#lab-extra[hidden]{display:none!important}' +
     '[data-add-price]{display:none!important}' +
-    '#demo-tag2{margin:0;padding:0 6px;font-size:11px;color:var(--muted-fg,#666);white-space:nowrap}' +
+    '#demo-tag2{position:absolute;top:100%;left:8px;margin:4px 0 0;font-size:11px;color:var(--muted-fg,#666);white-space:nowrap}' +
     '@media (max-width:1100px){#demo-bar{top:auto;bottom:8px;left:auto;right:8px}#demo-tag2{display:none}}';
   doc.head.appendChild(css);
   var bar = doc.createElement('div');
