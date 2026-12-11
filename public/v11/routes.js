@@ -278,7 +278,7 @@
           '<div class="route-facts__row"><dt class="route-facts__k">Cost</dt><dd class="route-facts__v">' + LChrome.esc(r.price) + '</dd></div>' +
           '<div class="route-facts__row"><dt class="route-facts__k">In transit</dt><dd class="route-facts__v">' + LChrome.esc(r.travel) + '</dd></div>' +
           (r.topCities ? '<div class="route-facts__row"><dt class="route-facts__k">Your top cities</dt><dd class="route-facts__v">' + LChrome.esc(r.topCities) + '</dd></div>' : '') +
-        '</dl>' + livePartsHTML(r) + liveNotes(r) + budget + liveLegsHTML(r) +
+        '</dl>' + (r.tradeoff ? '<p class="route-note">' + LChrome.esc(r.tradeoff) + '</p>' : '') + livePartsHTML(r) + liveNotes(r) + budget + liveLegsHTML(r) +
         '<div class="route-card__actions"><a class="btn btn--outline btn--sm" href="' + g.LURL('lab', 'lab.html?route=') + r.n + '">Try changes</a></div>' +
       '</li>';
     }).join('');
@@ -376,7 +376,7 @@
       } else { tr.hidden = true; tr.style.display = 'none'; }
     }
     var grid = $('#routes-grid');
-    grid.innerHTML = ready ? liveCardsHTML() : liveEmptyHTML();
+    grid.innerHTML = ready ? liveCardsHTML() + (LR.onlyOne ? '<li class="route-note route-only">' + LChrome.esc(LR.onlyOne) + '</li>' : '') : liveEmptyHTML();
     /* picking and voting arrive with approval, so the demo vote bar and Pick buttons are not shown */
     var vb = $('#vote-bar'); if (vb) vb.remove();
     var tag = $('#demo-tag'); if (tag && tag.parentNode && tag.parentNode.parentNode) tag.parentNode.parentNode.remove();
