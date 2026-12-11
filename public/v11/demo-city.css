@@ -59,3 +59,5 @@
 .cc-act__body p{margin:2px 0 0;font-size:var(--t-xs);color:var(--muted-fg)}
 .cc-act__body .cc-act__cost{color:var(--fg)}
 .cc-acts .cc-card__top{margin-top:8px}
+
+.cc-prop{margin-top:14px}.demo-prop{display:flex;gap:6px;flex-wrap:wrap}.demo-wait{font-size:var(--t-sm);color:var(--muted-fg)}

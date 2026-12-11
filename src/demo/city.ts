@@ -1,6 +1,6 @@
-import { ACTIVITIES, CITIES, DEMO_CURRENCY, EVENT, SUGGESTIONS, cityByCode, fixtureLegs, type Activity, type DemoCity, type Suggestion } from "./fixture";
+import { ACTIVITIES, CITIES, MEMBERS, DEMO_CURRENCY, EVENT, SUGGESTIONS, cityByCode, fixtureLegs, type Activity, type DemoCity, type Suggestion } from "./fixture";
 import type { DemoPayload } from "./live";
-import type { DemoState } from "./state";
+import { activeCities, cityStatus, type DemoState } from "./state";
 
 // The model behind a demo city page: nights and dates from the leading route that includes the city,
 // a cost split per person, and the things to do. The page script (public/v11/demo-city.js) renders it.
@@ -31,6 +31,8 @@ export interface CityModel {
   plans: Record<string, string[]>;
   dismissed: string[];
   neighbours: { code: string; name: string }[];
+  /** Set while the city is a proposal waiting on the coordinator. */
+  proposal: { by: string; coordinator: string; canAnswer: boolean } | null;
   stage: string;
 }
 
@@ -66,7 +68,7 @@ export function buildCityModel(code: string, state: DemoState, payload: DemoPayl
   // Transport in: the leg into this city on that route, else the flight from home when it is the first stop.
   const from = stop && stopIdx > 0 ? plan!.stops[stopIdx - 1]!.cityId : "home";
   const leg = fixtureLegs().find((l) => l.from === from && l.to === city.id);
-  const fromName = from === "home" ? "Toronto" : CITIES.find((c) => c.id === from)!.name;
+  const fromName = from === "home" ? "Toronto" : CITIES.find((c) => c.id === from)?.name ?? from;
   const transport = { amount: leg?.dollars ?? 0, text: leg ? `${leg.mode === "train" ? "Train" : "Flight"} from ${fromName}` : "No transfer on this route" };
 
   const scale = (t: [number, number, number]): [number, number, number] => [t[0] * nights, t[1] * nights, t[2] * nights];
@@ -79,7 +81,8 @@ export function buildCityModel(code: string, state: DemoState, payload: DemoPayl
     suggestions: SUGGESTIONS[city.id] ?? [],
     plans: Object.fromEntries(Object.entries(state.plans).filter(([k]) => k.startsWith(`${city.id}|`))),
     dismissed: state.dismissed.filter((k) => k.startsWith(`${city.id}|`)),
-    neighbours: CITIES.filter((c) => c.id !== city.id).map((c) => ({ code: c.code, name: c.name })),
+    proposal: cityStatus(state, city) === "suggested" ? { by: MEMBERS.find((m) => m.id === city.proposedBy)?.name ?? "", coordinator: MEMBERS.find((m) => m.coordinator)!.name, canAnswer: !!MEMBERS.find((m) => m.id === state.who)?.coordinator } : null,
+    neighbours: activeCities(state).filter((c) => c.id !== city.id).map((c) => ({ code: c.code, name: c.name })),
     stage: payload.trip.stage,
   };
 }

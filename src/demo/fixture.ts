@@ -50,6 +50,8 @@ export interface DemoCity {
   blurb: string;
   /** Postcard gradient hues for the city page header. */
   hues: [number, number];
+  /** Set for a city a traveler proposed. It stays out of the engine until the coordinator accepts it. */
+  proposedBy?: MemberId;
 }
 
 export const CITIES: DemoCity[] = [
@@ -59,6 +61,7 @@ export const CITIES: DemoCity[] = [
   { code: "CKG", id: "chongqing", name: "Chongqing", cc: "CN", country: "China", lng: 106.55, lat: 29.56, minNights: 2, maxNights: 4, pinned: false, lodging: [15, 35, 80], daily: [20, 40, 80], blurb: "A mountain city of bridges, river views and hotpot.", hues: [160, 130] },
   { code: "SZX", id: "shenzhen", name: "Shenzhen", cc: "CN", country: "China", lng: 114.06, lat: 22.54, minNights: 2, maxNights: 4, pinned: false, lodging: [20, 45, 100], daily: [25, 45, 90], blurb: "Fast, young and a short train ride from Hong Kong.", hues: [200, 170] },
   { code: "HKG", id: "hong-kong", name: "Hong Kong", cc: "HK", country: "Hong Kong", lng: 114.17, lat: 22.32, minNights: 2, maxNights: 5, pinned: true, lodging: [35, 90, 200], daily: [40, 80, 150], blurb: "Harbour, hills and the wedding dinner that fixes the dates.", hues: [340, 310] },
+  { code: "TPE", id: "taipei", name: "Taipei", cc: "TW", country: "Taiwan", lng: 121.56, lat: 25.04, minNights: 2, maxNights: 4, pinned: false, lodging: [22, 55, 130], daily: [25, 55, 110], blurb: "Night markets, hot springs and mountain tea within a metro ride.", hues: [190, 150], proposedBy: "casey" },
 ];
 
 export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-23", endDate: "2027-04-23", label: "Wedding dinner" };
@@ -76,6 +79,7 @@ const HOME_FLIGHTS: Record<string, [number, number]> = {
   chongqing: [1020, 1600],
   shenzhen: [1010, 1560],
   "hong-kong": [880, 1540],
+  taipei: [860, 1500],
 };
 
 /** Between cities, symmetric: minutes, dollars, mode. */
@@ -95,6 +99,12 @@ const PAIRS: [string, string, number, number, "flight" | "train" | "bus"][] = [
   ["chongqing", "shenzhen", 120, 160, "flight"],
   ["chongqing", "hong-kong", 140, 200, "flight"],
   ["shenzhen", "hong-kong", 40, 25, "train"],
+  ["tokyo", "taipei", 215, 360, "flight"],
+  ["seoul", "taipei", 160, 310, "flight"],
+  ["beijing", "taipei", 200, 330, "flight"],
+  ["chongqing", "taipei", 170, 260, "flight"],
+  ["shenzhen", "taipei", 90, 150, "flight"],
+  ["hong-kong", "taipei", 100, 140, "flight"],
 ];
 
 export interface FixtureLeg {
@@ -129,6 +139,12 @@ export const ALEX_BOARD: Board = { loveIt: ["chongqing", "seoul"], sure: ["shenz
 
 export const CASEY_BOARD: Board = { loveIt: ["seoul", "beijing"], sure: ["chongqing"], pass: ["shenzhen"] };
 
+/** What Alex and Casey answered for the proposed city. Counted only once the coordinator accepts it. */
+export const PROPOSED_ANSWERS: Record<string, Partial<Record<MemberId, "love" | "sure" | "pass">>> = {
+  taipei: { alex: "sure", casey: "love" },
+};
+
+/** Every city that can be ranked once accepted, proposed ones included. State decides which count. */
 export const RANKABLE: string[] = CITIES.filter((c) => !c.pinned).map((c) => c.id);
 
 // ---------------------------------------------------------------- things to do
@@ -200,6 +216,16 @@ export const ACTIVITIES: Record<string, Activity[]> = {
     a("szx-7", "Dapeng old fort and beach", "Outdoors", 6, 25, "Dapeng", 190),
     a("szx-8", "Rooftop bars in Nanshan", "Nightlife", 3, 45, "Nanshan", 325),
   ],
+  taipei: [
+    a("tpe-1", "Shilin night market", "Food", 3, 25, "Shilin", 20),
+    a("tpe-2", "Taipei 101 observatory", "Sights", 2, 30, "Xinyi", 280),
+    a("tpe-3", "Beitou hot spring soak", "Outdoors", 3, 20, "Beitou", 160),
+    a("tpe-4", "National Palace Museum", "Culture", 3, 20, "Shilin", 40),
+    a("tpe-5", "Elephant Mountain sunset hike", "Outdoors", 2, 0, "Xinyi", 135),
+    a("tpe-6", "Din Tai Fung dumplings", "Food", 2, 30, "Xinyi", 10),
+    a("tpe-7", "Jiufen old street day trip", "Culture", 6, 35, "Jiufen", 60),
+    a("tpe-8", "Ximending streets and bubble tea", "Shopping", 3, 20, "Ximending", 330),
+  ],
   "hong-kong": [
     a("hkg-1", "Victoria Peak at dusk", "Sights", 3, 20, "Central", 280),
     a("hkg-2", "Star Ferry across the harbour", "Sights", 1, 3, "Tsim Sha Tsui", 205),
@@ -247,6 +273,11 @@ export const SUGGESTIONS: Record<string, Suggestion[]> = {
     { id: "szx-s1", activityId: "szx-3", text: "Free evening: seafood dinner in Shekou?" },
     { id: "szx-s2", activityId: "szx-4", text: "Cool morning: sunrise hike in Lianhuashan?" },
     { id: "szx-s3", activityId: "szx-8", text: "Late night: rooftop bars in Nanshan?" },
+  ],
+  taipei: [
+    { id: "tpe-s1", activityId: "tpe-1", text: "Free evening: Shilin night market?" },
+    { id: "tpe-s2", activityId: "tpe-3", text: "Quiet afternoon: soak in Beitou?" },
+    { id: "tpe-s3", activityId: "tpe-5", text: "Clear weather: Elephant Mountain at sunset?" },
   ],
   "hong-kong": [
     { id: "hkg-s1", activityId: "hkg-5", text: "Free evening: Temple Street night market nearby?" },

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeDemoRoutes } from "./engine";
 import { demoLabOutcome, demoLabView, interpretAsk } from "./lab";
 import { buildDemoPayload } from "./live";
-import { defaultState, parseState, serializeState, stageOf, waitingOn, type DemoState } from "./state";
+import { activeCities, defaultState, unplaced, parseState, serializeState, stageOf, waitingOn, type DemoState } from "./state";
 
 const ranked = (board: NonNullable<DemoState["boards"]["sam"]>): DemoState => ({ ...defaultState(), boards: { ...defaultState().boards, sam: board } });
 const A = { loveIt: ["beijing", "seoul"], sure: ["shenzhen"], pass: ["chongqing"] };
@@ -66,5 +66,50 @@ describe("demo lab", () => {
   it("answers free text it cannot read with a hint, no key needed", () => {
     expect(demoLabOutcome(s, "sam", { routeId: base.id, routeN: 1, stops, text: "make it fun" })).toEqual({ ok: false, reasons: ["Try one of the suggestions below."] });
     expect(interpretAsk("drop Seoul", stops)).toEqual([{ type: "remove", cityId: "seoul" }]);
+  });
+});
+
+describe("proposed city", () => {
+  const withProposal = (a?: "accepted" | "declined"): DemoState => ({ ...ranked(A), proposals: a ? { taipei: a } : {} });
+  const stopsOf = (s: DemoState) => {
+    const r = computeDemoRoutes(s, "sam");
+    if (r.availability.state !== "ready") throw new Error("not ready");
+    return r.availability.routes.flatMap((x) => x.stops.map((y) => y.cityId));
+  };
+
+  it("stays out of the engine, rankings and routes while suggested", () => {
+    const s = withProposal();
+    expect(activeCities(s).some((c) => c.id === "taipei")).toBe(false);
+    expect(unplaced(s, "sam")).toEqual([]);
+    expect(stopsOf(s)).not.toContain("taipei");
+    const p = buildDemoPayload(s, "jordan");
+    expect(p.trip.cities.TPE?.state).toBe("suggested");
+    expect(p.trip.cities.TPE?.by).toBe("casey");
+    expect(p.trip.order).toContain("TPE");
+  });
+
+  it("decline removes it everywhere", () => {
+    const p = buildDemoPayload(withProposal("declined"), "jordan");
+    expect(p.trip.cities.TPE).toBeUndefined();
+    expect(p.trip.order).not.toContain("TPE");
+    expect(stopsOf(withProposal("declined"))).not.toContain("taipei");
+  });
+
+  it("accept brings Alex and Casey's answers and gives Sam one city to rank", () => {
+    const s = withProposal("accepted");
+    expect(unplaced(s, "sam")).toEqual(["taipei"]);
+    expect(unplaced(s, "alex")).toEqual([]);
+    expect(waitingOn(s)).toEqual(["sam"]);
+    expect(stageOf(s)).toBe("rank_cities");
+    const p = buildDemoPayload(s, "sam");
+    expect(p.trip.cities.TPE?.state).toBe("accepted");
+    expect(p.trip.cities.TPE?.answers).toEqual({ alex: "sure", casey: "love" });
+    expect(p.trip.toRank).toEqual(["TPE"]);
+    const done = { ...s, boards: { ...s.boards, sam: { ...A, sure: [...A.sure, "taipei"] } } };
+    expect(computeDemoRoutes(done, "sam").availability.state).toBe("ready");
+  });
+
+  it("round-trips through the cookie", () => {
+    expect(parseState(serializeState(withProposal("accepted"))).proposals).toEqual({ taipei: "accepted" });
   });
 });

@@ -12,7 +12,7 @@ export async function renderCityPage(code: string): Promise<Response | null> {
   const model = buildCityModel(code, state, payload);
   if (!model) return null;
   const viewer = MEMBERS.find((m) => m.id === state.who)!;
-  const demo = { who: state.who, members: MEMBERS.map((m) => ({ id: m.id, name: m.name, coordinator: m.coordinator })), stage: payload.trip.stage, order: [], cookie: DEMO_COOKIE, state };
+  const demo = { who: state.who, members: MEMBERS.map((m) => ({ id: m.id, name: m.name, coordinator: m.coordinator })), stage: payload.trip.stage, order: [], cookie: DEMO_COOKIE, state, proposals: [] };
   const alerts = [{ ids: ["demo-alert-1"], text: "Hong Kong lodging fell by about $12 a night. Demo price.", when: "Dec 10", unread: true }];
   const html = `<!doctype html>
 <html lang="en">

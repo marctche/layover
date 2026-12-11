@@ -28,7 +28,7 @@
       '<div class="cc-head__art" aria-hidden="true"></div>' +
       '<div class="cc-head__body"><div class="cc-flag">' + C.stamp(M.city.cc) + '<span class="code">' + esc(M.city.code) + '</span></div>' +
       '<h1>' + esc(M.city.name) + '</h1><p class="cc-blurb">' + esc(M.city.blurb) + '</p>' +
-      (r ? '<p class="cc-facts"><b>' + r.nights + (r.nights === 1 ? ' night' : ' nights') + '</b><span>' + esc(r.dates) + '</span><span>On Route ' + r.n + '</span></p>'
+      (M.proposal ? '<p class="cc-facts"><b>Suggested by ' + esc(M.proposal.by) + '</b><span>Not in the plan yet. Estimates below use ' + M.cost.nights + ' nights.</span></p><div class="cc-prop">' + g.LayoverDemo.proposalControls(M.city.id, M.city.name, M.proposal.canAnswer, esc(M.proposal.coordinator)) + '</div>' : r ? '<p class="cc-facts"><b>' + r.nights + (r.nights === 1 ? ' night' : ' nights') + '</b><span>' + esc(r.dates) + '</span><span>On Route ' + r.n + '</span></p>'
          : '<p class="cc-facts"><span>' + (M.stage === 'rank_cities' ? 'Routes open once everyone has ranked. Estimates below use the shortest stay of ' + M.cost.nights + ' nights.' : 'No route includes ' + esc(M.city.name) + ' right now. Estimates below use ' + M.cost.nights + ' nights.') + '</span></p>') +
       '</div></header>';
   }

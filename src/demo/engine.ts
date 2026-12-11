@@ -7,7 +7,6 @@ import { money } from "@/domain/money/money";
 import type { CityCosts, Leg, Quote, TripInput } from "@/domain/trip/types";
 import type { RouteView, RoutesAvailability } from "@/server";
 import {
-  CITIES,
   DEMO_CURRENCY,
   DEMO_END,
   DEMO_START,
@@ -17,7 +16,7 @@ import {
   fixtureLegs,
   type MemberId,
 } from "./fixture";
-import { stageOf, waitingOn, type DemoState } from "./state";
+import { activeCities, boardOf, stageOf, waitingOn, type DemoState } from "./state";
 
 // The real route engine, run on the synthetic fixture. Prices carry source "synthetic", which the
 // pages label "Demo price". Only the viewer's own budget ceiling is attached, as in the live app.
@@ -26,7 +25,9 @@ const q = (dollars: number): Quote => ({ price: money(dollars * 100, DEMO_CURREN
 const m = (dollars: number) => money(dollars * 100, DEMO_CURRENCY);
 
 export function buildDemoInput(state: DemoState, viewerId: MemberId): TripInput {
-  const legs: Leg[] = fixtureLegs().map((l) => ({ from: l.from, to: l.to, mode: l.mode, durationMinutes: l.minutes, pricePerPerson: q(l.dollars) }));
+  const CITIES = activeCities(state);
+  const on = new Set(["home", ...CITIES.map((c) => c.id)]);
+  const legs: Leg[] = fixtureLegs().filter((l) => on.has(l.from) && on.has(l.to)).map((l) => ({ from: l.from, to: l.to, mode: l.mode, durationMinutes: l.minutes, pricePerPerson: q(l.dollars) }));
   const cityCosts: CityCosts[] = CITIES.map((c) => ({
     cityId: c.id,
     lodgingPerPersonPerNight: q(c.lodging[1]),
@@ -35,7 +36,7 @@ export function buildDemoInput(state: DemoState, viewerId: MemberId): TripInput 
     dailySpendRange: { low: m(c.daily[0]), high: m(c.daily[2]) },
   }));
   const viewer = MEMBERS.find((x) => x.id === viewerId)!;
-  const boards = MEMBERS.filter((x) => !x.coordinator && state.boards[x.id]).map((x) => ({ travelerId: x.id, ...state.boards[x.id]! }));
+  const boards = MEMBERS.filter((x) => !x.coordinator && boardOf(state, x.id)).map((x) => ({ travelerId: x.id, ...boardOf(state, x.id)! }));
   const input: TripInput = {
     currency: DEMO_CURRENCY,
     startDate: DEMO_START,
