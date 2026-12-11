@@ -103,7 +103,7 @@ export async function saveRoutesAfterRun(
 }
 
 /** The Anthropic Messages API over fetch; this is the slice `createDailySpendProvider` needs. */
-function anthropicClient(apiKey: string): SpendClient {
+export function anthropicClient(apiKey: string): SpendClient {
   return {
     messages: {
       async create(params, opts) {
