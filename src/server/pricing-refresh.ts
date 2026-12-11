@@ -5,16 +5,18 @@
 import { timingSafeEqual } from "node:crypto";
 import { requireCoordinator, requireMember, requireUser } from "./access";
 import { ServiceError } from "./errors";
+import { countsAgainstLimit, MANUAL_REFRESH_COOLDOWN_MS } from "./pricing-cooldown";
 import { limitNote, parseRunGaps } from "./pricing-gaps";
 import { PRICING_STALE_MS } from "./pricing-progress";
-import type { PricingRunRow, PricingStore, RunReason } from "./pricing-store";
+import { PricingRunActiveError, type PricingRunRow, type PricingStore, type RunReason } from "./pricing-store";
 import { parseInput, tripScopedInput } from "./schemas";
 import type { Store } from "./store";
 import type { Caps } from "@/pricing/service/types";
 
+export { countsAgainstLimit, MANUAL_REFRESH_COOLDOWN_MS };
+
 /** A trip counts as active when any member viewed or edited it within this window. */
 export const ACTIVE_WINDOW_MS = 6 * 24 * 60 * 60 * 1000;
-export const MANUAL_REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
 /** The cron route lets the function run 300 s; stop starting new trips well before that. */
 export const SCHEDULED_BUDGET_MS = 240_000;
 
@@ -81,19 +83,16 @@ export async function runScheduledRefresh(deps: ScheduledDeps): Promise<Schedule
       await deps.price({ tripId, reason: "scheduled", requestedBy: null });
       result.priced += 1;
     } catch (error) {
+      // A run started since the check above (the database allows one per trip).
+      if (error instanceof PricingRunActiveError) {
+        result.skipped += 1;
+        continue;
+      }
       result.failed += 1;
       deps.log?.(`scheduled pricing for ${tripId} failed: ${error instanceof Error ? error.message.slice(0, 200) : "unknown error"}`);
     }
   }
   return result;
-}
-
-/**
- * A manual run counts against the hourly limit unless it failed outright (nothing got priced), so a
- * refresh that dies at start can be retried. The per-trip and daily search caps still bound the cost.
- */
-export function countsAgainstLimit(run: Pick<PricingRunRow, "status"> | null): boolean {
-  return run !== null && run.status !== "failed";
 }
 
 type ManualStore = Store & Pick<PricingStore, "latestRunWithReason" | "latestPricingRun">;

@@ -4,14 +4,13 @@
 // so nothing from another trip can appear. The page polls this; it never triggers pricing.
 import { requireMember, requireUser } from "./access";
 import { parseInput, tripScopedInput } from "./schemas";
-import type { PricingStore, RunReason, RunStatus } from "./pricing-store";
+import { PRICING_STALE_MS, type PricingStore, type RunReason, type RunStatus } from "./pricing-store";
 import type { Services } from "./workspace";
 
 /** How long the loading screen waits before sending the member on, run or not. */
 export const PRICING_WAIT_MS = 30_000;
 
-/** A run still unfinished this long after it was created is treated as abandoned. */
-export const PRICING_STALE_MS = 15 * 60_000;
+export { PRICING_STALE_MS };
 
 export type CityPricingState = "pending" | "priced" | "missing";
 

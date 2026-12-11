@@ -184,7 +184,8 @@ describe("pricing runs", () => {
     const { db, calls } = fakeDb({ data: RUN, error: null });
     const run = await createPricingStore(db).createPricingRun({ tripId: "t1", reason: "trip_created", requestedBy: "u1" });
     expect(run).toMatchObject({ id: "r1", status: "running", searchesUsed: 3, progress: { d1: "done" }, finishedAt: null });
-    expect(calls[0]!.payload).toEqual({ trip_id: "t1", reason: "trip_created", requested_by: "u1" });
+    // The first call closes abandoned runs; the second inserts.
+    expect(calls[1]!.payload).toEqual({ trip_id: "t1", reason: "trip_created", requested_by: "u1" });
   });
 
   it("patches status, progress and searches used", async () => {

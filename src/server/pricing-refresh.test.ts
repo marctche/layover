@@ -176,10 +176,12 @@ describe("authorizeManualRefresh", () => {
     await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).resolves.toBeTruthy();
   });
 
-  it("does not count a refresh that failed outright against the hourly limit", async () => {
+  it("does not count a refresh that failed having spent nothing, but counts one that paid", async () => {
     const w = await world();
-    w.setManual(runRow({ status: "failed", searchesUsed: 15, createdAt: ago(60_000) }));
+    w.setManual(runRow({ status: "failed", searchesUsed: 0, createdAt: ago(60_000) }));
     await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).resolves.toBeTruthy();
+    w.setManual(runRow({ status: "failed", searchesUsed: 15, createdAt: ago(60_000) }));
+    await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).rejects.toMatchObject({ code: "conflict" });
     w.setManual(runRow({ status: "partial", createdAt: ago(60_000) }));
     await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).rejects.toMatchObject({ code: "conflict" });
   });
@@ -209,11 +211,28 @@ describe("authorizeManualRefresh", () => {
 });
 
 describe("countsAgainstLimit", () => {
-  it("skips only a failed run", () => {
+  it("skips only a failed run that spent nothing", () => {
     expect(countsAgainstLimit(null)).toBe(false);
-    expect(countsAgainstLimit(runRow({ status: "failed", searchesUsed: 2 }))).toBe(false);
+    expect(countsAgainstLimit(runRow({ status: "failed", searchesUsed: 0 }))).toBe(false);
+    expect(countsAgainstLimit(runRow({ status: "failed", searchesUsed: 2 }))).toBe(true);
     expect(countsAgainstLimit(runRow({ status: "succeeded" }))).toBe(true);
     expect(countsAgainstLimit(runRow({ status: "running" }))).toBe(true);
+  });
+});
+
+describe("runScheduledRefresh when a run starts in between", () => {
+  it("counts a trip whose run was started by someone else as skipped, not failed", async () => {
+    const { PricingRunActiveError } = await import("./pricing-store");
+    const result = await runScheduledRefresh({
+      store: { listTripsActiveSince: async () => ["a"], lastPricedByTrip: async () => new Map(), searchesUsedSince: async () => 0, latestPricingRun: async () => null },
+      price: async () => {
+        throw new PricingRunActiveError("a");
+      },
+      caps: { perTrip: 40, globalDaily: 200 },
+      now: () => NOW,
+      deadlineMs: 1000,
+    });
+    expect(result).toMatchObject({ priced: 0, failed: 0, skipped: 1 });
   });
 });
 

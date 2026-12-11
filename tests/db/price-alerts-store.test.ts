@@ -63,6 +63,8 @@ afterAll(async () => {
 });
 
 const run = async (tripId: string, reason: "trip_created" | "scheduled" | "manual_refresh", patch: { status?: "succeeded" | "partial" | "failed" | "running"; finishedAt?: string } = {}) => {
+  // One unfinished run per trip is enforced, so earlier ones are closed first.
+  await pg.query("update public.pricing_runs set status = 'failed' where trip_id = $1 and status in ('queued', 'running')", [tripId]);
   const row = await service.createPricingRun({ tripId, reason, requestedBy: null });
   if (patch.status) {
     const startedAt = patch.finishedAt ? new Date(Date.parse(patch.finishedAt) - 1000).toISOString() : undefined;

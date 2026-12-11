@@ -109,6 +109,20 @@ export interface NewProviderFailure {
   expiresAt: Date;
 }
 
+/** A run still unfinished this long after it was created is treated as abandoned and no longer blocks a new one. */
+export const PRICING_STALE_MS = 15 * 60_000;
+
+/** The trip already has a queued or running pricing run (the database allows one per trip). */
+export class PricingRunActiveError extends Error {
+  constructor(tripId: string) {
+    super(`Trip ${tripId} already has a pricing run in progress`);
+    this.name = "PricingRunActiveError";
+  }
+}
+
+/** Set on a run that was refused (cooldown or per-user limit) before it spent anything. */
+export const RUN_REFUSED_ERROR = "refused";
+
 export type RunReason = "trip_created" | "scheduled" | "manual_refresh";
 
 export interface PricingRunRow {
@@ -262,13 +276,16 @@ export interface PricingStore {
   /** Secret key only. Most recent live quotes across trips, for the spot-check report. */
   listLiveQuoteSample(limit: number): Promise<LiveQuoteSample[]>;
 
+  /** Throws `PricingRunActiveError` when the trip already has an unfinished (and not abandoned) run. */
   createPricingRun(input: { tripId: string; reason: RunReason; requestedBy: string | null }): Promise<PricingRunRow>;
   updatePricingRun(id: string, patch: PricingRunPatch): Promise<void>;
   /** Secret key only. Searches recorded by runs created at or after `since`, for the daily cap. */
   searchesUsedSince(since: Date): Promise<number>;
   latestPricingRun(tripId: string): Promise<PricingRunRow | null>;
   /** The newest run with this reason, for the manual refresh limit. */
-  latestRunWithReason(tripId: string, reason: RunReason): Promise<PricingRunRow | null>;
+  latestRunWithReason(tripId: string, reason: RunReason, excludeRunId?: string): Promise<PricingRunRow | null>;
+  /** Secret key only. Trip-creation runs this user started at or after `since`, not counting refused ones. */
+  countTripCreationRuns(userId: string, since: Date): Promise<number>;
   /** When prices last landed (a succeeded or partial run finished), per trip. Trips never priced are absent. */
   lastPricedByTrip(tripIds: string[]): Promise<Map<string, string>>;
 
@@ -408,14 +425,23 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
     },
 
     async createPricingRun(input) {
-      const row = must(
-        await db
-          .from("pricing_runs")
-          .insert({ trip_id: input.tripId, reason: input.reason, requested_by: input.requestedBy })
-          .select(RUN_COLUMNS)
-          .single(),
-      );
-      return toRun(row);
+      // A run that died without finishing would hold the trip's one active slot forever: close those first.
+      const stale = new Date(Date.now() - PRICING_STALE_MS).toISOString();
+      const closed = await db
+        .from("pricing_runs")
+        .update({ status: "failed", error: "abandoned", finished_at: new Date().toISOString() })
+        .eq("trip_id", input.tripId)
+        .in("status", ["queued", "running"])
+        .lt("created_at", stale);
+      if (closed.error) fail(closed.error);
+      const res = await db
+        .from("pricing_runs")
+        .insert({ trip_id: input.tripId, reason: input.reason, requested_by: input.requestedBy })
+        .select(RUN_COLUMNS)
+        .single();
+      // 23505: the unique index allowing one active run per trip.
+      if (res.error?.code === "23505") throw new PricingRunActiveError(input.tripId);
+      return toRun(must(res));
     },
 
     async updatePricingRun(id, patch) {
@@ -443,18 +469,23 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
       return row ? toRun(row) : null;
     },
 
-    async latestRunWithReason(tripId, reason) {
-      const row = optional(
-        await db
-          .from("pricing_runs")
-          .select(RUN_COLUMNS)
-          .eq("trip_id", tripId)
-          .eq("reason", reason)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      );
+    async latestRunWithReason(tripId, reason, excludeRunId) {
+      let q = db.from("pricing_runs").select(RUN_COLUMNS).eq("trip_id", tripId).eq("reason", reason);
+      if (excludeRunId) q = q.neq("id", excludeRunId);
+      const row = optional(await q.order("created_at", { ascending: false }).limit(1).maybeSingle());
       return row ? toRun(row) : null;
+    },
+
+    async countTripCreationRuns(userId, since) {
+      const { count, error } = await db
+        .from("pricing_runs")
+        .select("id", { count: "exact", head: true })
+        .eq("requested_by", userId)
+        .eq("reason", "trip_created")
+        .gte("created_at", since.toISOString())
+        .or(`error.is.null,error.neq.${RUN_REFUSED_ERROR}`);
+      if (error) fail(error);
+      return count ?? 0;
     },
 
     async lastPricedByTrip(tripIds) {
