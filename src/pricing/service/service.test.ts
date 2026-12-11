@@ -1,0 +1,393 @@
+// Seam 1: the trip-pricing service, run against fake providers and an in-memory store.
+// No network, no database. Spike detection is a separate ticket.
+import { describe, expect, it } from "vitest";
+import { europeDryRun } from "@/domain/planner/catalog";
+import { money } from "@/domain/money/money";
+import type { CityCostRow, DailySpendRow, NewLiveQuote, NewPricedCityCost, PricingRunPatch, PricingRunRow } from "@/server/pricing-store";
+import type { DailySpendProvider, DailySpendResult } from "../daily-spend/claude";
+import type { FxProvider } from "../fx/ecb";
+import { fakeSearch } from "../run.fixtures";
+import { cacheKey } from "../serpapi/cache";
+import type { SearchParams } from "../serpapi/client";
+import { buildHotelParams } from "../hotels/hotels";
+import { priceTrip } from "./service";
+import type { PricingDeps, PricingTrip, RunProgress, RunStore, StayDates } from "./types";
+
+const NOW = new Date("2026-12-11T10:00:00.000Z");
+
+const trip: PricingTrip = {
+  tripId: "t1",
+  currency: "CAD",
+  planner: europeDryRun,
+  places: {
+    barcelona: { label: "Barcelona, Spain", key: "es-barcelona" },
+    rome: { label: "Rome, Italy", key: "it-rome" },
+    paris: { label: "Paris, France", key: "fr-paris" },
+  },
+};
+const CITIES = Object.keys(trip.places);
+const stays: Record<string, StayDates> = {
+  barcelona: { checkIn: "2026-12-10", checkOut: "2026-12-14" },
+  rome: { checkIn: "2026-12-14", checkOut: "2026-12-18" },
+  paris: { checkIn: "2026-12-18", checkOut: "2026-12-23" },
+};
+
+/** Nightly room rates per city; the hotels fake answers a Google Hotels search with them. */
+const RATES = [80, 100, 120, 140, 160, 180, 200, 220, 240];
+function hotelsBody(params: SearchParams, rates: number[]) {
+  return {
+    search_metadata: { google_hotels_url: `https://www.google.com/travel/hotels/${encodeURIComponent(params.q ?? "")}` },
+    search_parameters: { currency: params.currency },
+    properties: rates.map((r) => ({ rate_per_night: { extracted_lowest: r } })),
+  };
+}
+
+function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: DailySpendRow[] } = {}) {
+  const runs: PricingRunRow[] = [];
+  const patches: PricingRunPatch[] = [];
+  const provider = new Map<string, { text: string; fetchedAt: string; expiresAt: Date }>();
+  const cityCosts: (NewPricedCityCost & { tripId: string })[] = [];
+  const quotes: (NewLiveQuote & { tripId: string })[] = [];
+  const daily = [...(seed.daily ?? [])];
+  const manual = [...(seed.costs ?? [])];
+  const deleted: string[] = [];
+  const store: RunStore = {
+    async createPricingRun(input) {
+      const row: PricingRunRow = { id: `run-${runs.length + 1}`, tripId: input.tripId, status: "queued", reason: input.reason, searchesUsed: 0, progress: {}, error: null, createdAt: NOW.toISOString(), startedAt: null, finishedAt: null };
+      runs.push(row);
+      return row;
+    },
+    async updatePricingRun(id, patch) {
+      patches.push(structuredClone(patch));
+      Object.assign(runs.find((r) => r.id === id) as PricingRunRow, patch);
+    },
+    async searchesUsedSince() {
+      return seed.used ?? 0;
+    },
+    async getProviderResponse(key, now) {
+      const hit = provider.get(key);
+      return hit && hit.expiresAt > now ? { text: hit.text, fetchedAt: hit.fetchedAt } : null;
+    },
+    async putProviderResponse(key, text, fetchedAt, expiresAt) {
+      provider.set(key, { text, fetchedAt: fetchedAt.toISOString(), expiresAt });
+    },
+    async getDailySpend(key, year) {
+      return daily.find((d) => d.cityKey === key && d.year === year) ?? null;
+    },
+    async putDailySpend(row) {
+      daily.push({ ...row, fetchedAt: NOW.toISOString() });
+    },
+    async insertPricedCityCosts(tripId, rows) {
+      for (const r of rows) cityCosts.push({ ...r, tripId });
+    },
+    async insertLiveQuotes(tripId, rows) {
+      for (const r of rows) quotes.push({ ...r, tripId });
+    },
+  };
+  return { store, runs, patches, provider, cityCosts, quotes, manual, deleted, daily };
+}
+
+/** Always answers with the same estimate in USD, counts requests. */
+function fakeDailySpend(result?: (city: string) => DailySpendResult | undefined) {
+  const asked: string[] = [];
+  const provider: DailySpendProvider = {
+    async estimate({ city }) {
+      asked.push(city);
+      return (
+        result?.(city) ?? {
+          status: "ok",
+          cached: false,
+          estimate: { currency: "USD", low: 4000, typical: 7000, high: 12000, sources: ["https://example.com/costs"], model: "fake-model", fetchedAt: NOW.toISOString() },
+        }
+      );
+    },
+  };
+  return { asked, provider };
+}
+
+const fx: FxProvider = {
+  async convert(amount, to) {
+    if (amount.currency === to) return { money: amount, from: to, rate: 1, rateDate: "2026-12-11" };
+    // 1 USD = 1.5 CAD, both with two minor digits.
+    return { money: money(Math.round(amount.amountMinor * 1.5), to), from: amount.currency, rate: 1.5, rateDate: "2026-12-11" };
+  },
+};
+
+interface Harness {
+  deps: PricingDeps;
+  mem: ReturnType<typeof memoryStore>;
+  calls: SearchParams[];
+  spend: ReturnType<typeof fakeDailySpend>;
+}
+function harness(opts: {
+  rates?: number[] | ((params: SearchParams) => number[]);
+  caps?: Partial<PricingDeps["caps"]>;
+  store?: Parameters<typeof memoryStore>[0];
+  failHotels?: boolean;
+  dailySpend?: ReturnType<typeof fakeDailySpend>;
+  stays?: Record<string, StayDates> | null;
+  failFlights?: boolean;
+  mem?: ReturnType<typeof memoryStore>;
+} = {}): Harness {
+  const mem = opts.mem ?? memoryStore(opts.store);
+  const flights = fakeSearch();
+  const calls: SearchParams[] = [];
+  const spend = opts.dailySpend ?? fakeDailySpend();
+  const deps: PricingDeps = {
+    store: mem.store,
+    loadTrip: async () => trip,
+    mostWantedStays: async () => (opts.stays === undefined ? stays : opts.stays),
+    search: async (params) => {
+      calls.push(params);
+      if (params.engine === "google_hotels") {
+        if (opts.failHotels) throw new Error("boom");
+        const rates = typeof opts.rates === "function" ? opts.rates(params) : (opts.rates ?? RATES);
+        return { text: JSON.stringify(hotelsBody(params, rates)), fetchedAt: NOW.toISOString() };
+      }
+      if (opts.failFlights) throw new Error("boom");
+      return flights.search(params).then((r) => ({ ...r, fetchedAt: NOW.toISOString() }));
+    },
+    dailySpend: spend.provider,
+    fx,
+    caps: { perTrip: 100, globalDaily: 1000, ...opts.caps },
+    now: () => NOW,
+  };
+  return { deps, mem, calls, spend };
+}
+const request = { tripId: "t1", reason: "trip_created" as const, requestedBy: "u1" };
+const progressOf = (out: { progress: RunProgress }) => out.progress;
+
+describe("flights", () => {
+  it("writes live quotes in the trip currency with provider, times and a spot-check source", async () => {
+    const h = harness();
+    await priceTrip(h.deps, request);
+    const flightCalls = h.calls.filter((c) => c.engine === "google_flights");
+    expect(flightCalls.length).toBeGreaterThan(0);
+    expect(new Set(flightCalls.map((c) => c.currency))).toEqual(new Set(["CAD"]));
+    expect(h.mem.quotes.length).toBeGreaterThan(0);
+    for (const q of h.mem.quotes) {
+      expect(q).toMatchObject({ tripId: "t1", currency: "CAD", provider: "serpapi_google_flights" });
+      expect(q.fetchedAt).toBe(NOW.toISOString());
+      // Valid for 36 hours after the provider answered.
+      expect(Date.parse(q.expiresAt) - Date.parse(q.fetchedAt)).toBe(36 * 3600 * 1000);
+    }
+    // One long-haul fare among them, home end left null.
+    const fare = h.mem.quotes.find((q) => q.kind === "long_haul_fare");
+    expect(fare).toMatchObject({ fromDestinationId: null });
+    expect(fare?.toDestinationId).not.toBeNull();
+  });
+});
+
+describe("hotels", () => {
+  it("prices each city on its Most Wanted dates, tiers from price percentiles, split two to a room", async () => {
+    const h = harness();
+    await priceTrip(h.deps, request);
+    const hotelCalls = h.calls.filter((c) => c.engine === "google_hotels");
+    expect(hotelCalls.map((c) => [c.check_in_date, c.check_out_date])).toEqual(CITIES.map((c) => [stays[c]!.checkIn, stays[c]!.checkOut]));
+    const row = h.mem.cityCosts.find((r) => r.destinationId === "rome" && r.category === "lodging");
+    // Rates 80..240 step 20, nine of them: p25 = 120, p50 = 160, p75 = 200 for the room; per person is half.
+    expect(row).toMatchObject({ lowMinor: 6000, midMinor: 8000, highMinor: 10000, currency: "CAD", source: "live", provider: "serpapi_google_hotels", pricedCheckIn: "2026-12-14", pricedCheckOut: "2026-12-18" });
+    expect(row?.sourceUrl).toMatch(/^https:\/\/www\.google\.com\/travel\/hotels\//);
+    // Valid for 36 hours.
+    expect(Date.parse(row!.expiresAt as string) - NOW.getTime()).toBe(36 * 3600 * 1000);
+  });
+
+  it("marks a city thin when fewer than five rates come back, and still stores it", async () => {
+    const h = harness({ rates: [100, 120, 140] });
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome).toMatchObject({ lodging: "priced", lodgingThin: true });
+    expect(h.mem.cityCosts.some((r) => r.category === "lodging")).toBe(true);
+  });
+
+  it("marks lodging missing for every city when no route gives dates, with no search made", async () => {
+    const h = harness({ stays: null });
+    const out = await priceTrip(h.deps, request);
+    expect(h.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(0);
+    for (const c of CITIES) expect(progressOf(out).cities[c]?.lodging).toBe("missing");
+    expect(h.mem.cityCosts.filter((r) => r.category === "lodging")).toHaveLength(0);
+  });
+});
+
+describe("daily spend", () => {
+  it("converts the estimate into the trip currency and keeps the rate and its date", async () => {
+    const h = harness();
+    await priceTrip(h.deps, request);
+    const row = h.mem.cityCosts.find((r) => r.destinationId === "paris" && r.category === "daily_spend");
+    expect(row).toMatchObject({ lowMinor: 6000, midMinor: 10500, highMinor: 18000, currency: "CAD", source: "estimate", fxRate: 1.5, fxDate: "2026-12-11" });
+    expect(h.spend.asked).toEqual(["Barcelona, Spain", "Rome, Italy", "Paris, France"]);
+  });
+
+  it("stores an estimate already in the trip currency without a rate", async () => {
+    const spend = fakeDailySpend(() => ({
+      status: "ok",
+      cached: false,
+      estimate: { currency: "CAD", low: 5000, typical: 8000, high: 11000, sources: ["https://example.com"], model: "m", fetchedAt: NOW.toISOString() },
+    }));
+    const h = harness({ dailySpend: spend });
+    await priceTrip(h.deps, request);
+    const row = h.mem.cityCosts.find((r) => r.destinationId === "rome" && r.category === "daily_spend");
+    expect(row).toMatchObject({ midMinor: 8000, fxRate: null, fxDate: null });
+  });
+
+  it("stores a rejected Claude result as missing, never as zero", async () => {
+    const spend = fakeDailySpend((city) => (city.startsWith("Rome") ? { status: "missing", reason: "Claude output failed validation" } : undefined));
+    const h = harness({ dailySpend: spend });
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.dailySpend).toBe("missing");
+    expect(progressOf(out).cities.rome?.notes.join(" ")).toMatch(/failed validation/);
+    expect(h.mem.cityCosts.some((r) => r.destinationId === "rome" && r.category === "daily_spend")).toBe(false);
+    expect(h.mem.cityCosts.some((r) => r.midMinor === 0)).toBe(false);
+    expect(progressOf(out).cities.paris?.dailySpend).toBe("priced");
+  });
+
+  it("saves a fresh estimate to the shared cache with its citations, so the next trip pays nothing", async () => {
+    const mem = memoryStore();
+    await priceTrip(harness({ mem }).deps, request);
+    expect(mem.daily.find((d) => d.cityKey === "it-rome" && d.year === 2026)).toMatchObject({ currency: "USD", midMinor: 7000, sources: ["https://example.com/costs"], model: "fake-model" });
+    const other = harness({ mem });
+    await priceTrip(other.deps, { ...request, tripId: "t1" });
+    expect(other.spend.asked).toHaveLength(0);
+  });
+
+  it("uses the shared city cache and makes no Claude request", async () => {
+    const cached: DailySpendRow = { cityKey: "it-rome", year: 2026, currency: "USD", lowMinor: 2000, midMinor: 3000, highMinor: 4000, source: "estimate", provider: "m", fetchedAt: "2026-06-01T00:00:00Z", expiresAt: null, sources: ["https://example.com"], model: "m" };
+    const h = harness({ store: { daily: [cached] } });
+    const out = await priceTrip(h.deps, request);
+    expect(h.spend.asked).not.toContain("Rome, Italy");
+    expect(progressOf(out).cities.rome?.dailySpend).toBe("priced");
+    const row = h.mem.cityCosts.find((r) => r.destinationId === "rome" && r.category === "daily_spend");
+    expect(row).toMatchObject({ midMinor: 4500, fxRate: 1.5 });
+  });
+
+  it("marks daily spend missing when FX is unavailable", async () => {
+    const h = harness();
+    h.deps.fx = { convert: async () => { throw new Error("ECB down"); } };
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.dailySpend).toBe("missing");
+    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
+  });
+});
+
+describe("caps", () => {
+  it("stops at the per-trip cap and records what was not run", async () => {
+    const h = harness({ caps: { perTrip: 3 } });
+    const out = await priceTrip(h.deps, request);
+    expect(h.calls.length + h.spend.asked.length).toBeLessThanOrEqual(3);
+    expect(out.searchesUsed).toBeLessThanOrEqual(3);
+    expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
+    // Cities whose lodging or daily spend could not be afforded are not-run, not missing and not zero.
+    const states = CITIES.flatMap((c) => [progressOf(out).cities[c]?.lodging, progressOf(out).cities[c]?.dailySpend]);
+    expect(states).toContain("not_run");
+    expect(h.mem.cityCosts.some((r) => r.midMinor === 0)).toBe(false);
+    expect(out.status).toBe("partial");
+  });
+
+  it("stops at the global daily cap counting searches other trips already used today", async () => {
+    const h = harness({ caps: { globalDaily: 10 }, store: { used: 10 } });
+    const out = await priceTrip(h.deps, request);
+    expect(h.calls).toHaveLength(0);
+    expect(h.spend.asked).toHaveLength(0);
+    expect(out.searchesUsed).toBe(0);
+    expect(out.status).toBe("failed");
+    expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
+  });
+
+  it("counts Claude requests and hotel searches toward the cap", async () => {
+    const baseline = harness();
+    await priceTrip(baseline.deps, request);
+    const flightCalls = baseline.calls.filter((c) => c.engine === "google_flights").length;
+    const h = harness({ caps: { perTrip: flightCalls + 3 } });
+    const out = await priceTrip(h.deps, request);
+    // Hotel searches and Claude requests share the 3 left: Barcelona (hotels, Claude), Rome (hotels).
+    expect(h.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(2);
+    expect(h.spend.asked).toEqual(["Barcelona, Spain"]);
+    expect(progressOf(out).cities.rome).toMatchObject({ lodging: "priced", dailySpend: "not_run" });
+    expect(progressOf(out).cities.paris).toMatchObject({ lodging: "not_run", dailySpend: "not_run" });
+    expect(out.searchesUsed).toBe(flightCalls + 3);
+  });
+});
+
+describe("cache", () => {
+  it("serves a repeat run from the provider cache, so a second run makes no paid search", async () => {
+    const mem = memoryStore();
+    const first = harness({ mem });
+    const a = await priceTrip(first.deps, request);
+    expect(a.searchesUsed).toBeGreaterThan(0);
+    const second = harness({ mem });
+    const b = await priceTrip(second.deps, request);
+    expect(second.calls).toHaveLength(0);
+    expect(b.searchesUsed).toBeLessThanOrEqual(CITIES.length); // only Claude requests, none cached by the fake
+    expect(b.status).toBe("succeeded");
+  });
+
+  it("does not cache a provider error response", async () => {
+    const h = harness({ rates: () => [] });
+    h.deps.search = async (p) => {
+      if (p.engine === "google_hotels") return { text: JSON.stringify({ error: "quota" }), fetchedAt: NOW.toISOString() };
+      return fakeSearch().search(p);
+    };
+    await priceTrip(h.deps, request);
+    const key = cacheKey(buildHotelParams({ cityId: "rome", query: "Hotels in Rome, Italy", checkIn: "2026-12-14", checkOut: "2026-12-18", currency: "CAD" }));
+    expect(h.mem.provider.has(key)).toBe(false);
+  });
+});
+
+describe("outages and manual rows", () => {
+  it("marks only lodging missing when the hotels provider fails", async () => {
+    const h = harness({ failHotels: true });
+    const out = await priceTrip(h.deps, request);
+    for (const c of CITIES) {
+      expect(progressOf(out).cities[c]).toMatchObject({ lodging: "missing", dailySpend: "priced" });
+    }
+    expect(h.mem.quotes.length).toBeGreaterThan(0);
+    expect(out.status).toBe("partial");
+  });
+
+  it("keeps the other parts when flights fail", async () => {
+    const h = harness({ failFlights: true });
+    const out = await priceTrip(h.deps, request);
+    expect(h.mem.quotes).toHaveLength(0);
+    expect(progressOf(out).flights.missing).toBeGreaterThan(0);
+    expect(h.mem.cityCosts.length).toBe(CITIES.length * 2);
+  });
+
+  it("marks the run failed when nothing could be priced", async () => {
+    const spend = fakeDailySpend(() => ({ status: "missing", reason: "down" }));
+    const h = harness({ failFlights: true, failHotels: true, dailySpend: spend });
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).toBe("failed");
+  });
+
+  it("never removes or rewrites manual rows: a refresh only adds machine rows", async () => {
+    const manualRow: CityCostRow = { id: "m1", destinationId: "rome", category: "lodging", lowMinor: 5000, midMinor: 5000, highMinor: 5000, currency: "CAD", source: "manual", provider: null, scope: "shared", pricedCheckIn: null, pricedCheckOut: null, fxRate: null, fxDate: null, fetchedAt: "2026-12-10T00:00:00Z", expiresAt: null, createdBy: "u2" };
+    const h = harness({ store: { costs: [manualRow] } });
+    await priceTrip(h.deps, request);
+    // The run's store has no way to delete, and every row it wrote is a machine row.
+    expect(Object.keys(h.deps.store)).not.toContain("deleteCityCost");
+    expect(h.mem.cityCosts.every((r) => r.source === "live" || r.source === "estimate")).toBe(true);
+    expect(h.mem.manual).toEqual([manualRow]);
+  });
+});
+
+describe("run record", () => {
+  it("records running, then per-city progress as cities land, then the final status", async () => {
+    const h = harness();
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).toBe("succeeded");
+    expect(h.mem.runs[0]).toMatchObject({ tripId: "t1", reason: "trip_created", status: "succeeded", searchesUsed: out.searchesUsed });
+    expect(h.mem.runs[0]?.startedAt).toBe(NOW.toISOString());
+    expect(h.mem.runs[0]?.finishedAt).toBe(NOW.toISOString());
+    expect(h.mem.patches[0]).toMatchObject({ status: "running" });
+    // Progress was written before the run finished, with some cities still pending.
+    const mid = h.mem.patches.find((p) => p.progress && Object.values((p.progress as RunProgress).cities).some((c) => c.lodging === "pending" || c.dailySpend === "pending"));
+    expect(mid).toBeDefined();
+    for (const c of CITIES) expect(progressOf(out).cities[c]).toMatchObject({ lodging: "priced", dailySpend: "priced" });
+  });
+
+  it("reports a run as failed when the trip cannot be loaded", async () => {
+    const h = harness();
+    h.deps.loadTrip = async () => null;
+    await expect(priceTrip(h.deps, request)).rejects.toThrow(/trip/i);
+    expect(h.mem.runs).toHaveLength(0);
+  });
+});
