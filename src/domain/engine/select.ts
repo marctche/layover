@@ -68,7 +68,7 @@ function distance(a: RoutePlan, b: RoutePlan): number {
   return symmetric * 10 + (orderDiffers ? 5 : 0) + nightsDiff;
 }
 
-const LABEL_ORDER: readonly AlternativeLabel[] = ["most_wanted", "within_budget", "more_balanced", "cheapest", "least_travel", "pareto_alternative"];
+const LABEL_ORDER: readonly AlternativeLabel[] = ["most_wanted", "within_budget", "more_balanced", "cheapest", "least_travel", "pareto_alternative", "runner_up"];
 
 /**
  * More Balanced: among ALL feasible routes (not just the Pareto front, since a route covering more
@@ -174,6 +174,19 @@ export function selectAlternatives(
     chosen.push(must(scored[0], "filler").r);
   }
 
+  // Always offer a second route when a second feasible plan exists, even a dominated one. Prefer a
+  // different city order or set; fall back to a different night split. Cheapest first, then least travel.
+  let runnerUp: RoutePlan | null = null;
+  if (max >= 2 && chosen.length === 1) {
+    const sequence = (r: RoutePlan) => r.stops.map((s) => s.cityId).join(",");
+    const top = must(chosen[0], "top route");
+    const others = routes.filter((r) => r.id !== top.id);
+    const byCost = (a: RoutePlan, b: RoutePlan) => cost(a) - cost(b) || minutes(a) - minutes(b) || byId(a, b);
+    const differentOrder = others.filter((r) => sequence(r) !== sequence(top)).sort(byCost)[0];
+    runnerUp = differentOrder ?? [...others].sort(byCost)[0] ?? null;
+    if (runnerUp) chosen.push(runnerUp);
+  }
+
   const alternatives = chosen.map((route): RouteAlternative => {
     const labels = new Set<AlternativeLabel>();
     if (wanted && route.id === mostWanted.id) labels.add("most_wanted");
@@ -181,6 +194,7 @@ export function selectAlternatives(
     if (balanced && route.id === balanced.id) labels.add("more_balanced");
     if (cheapest && route.id === cheapest.id) labels.add("cheapest");
     if (leastTravel && route.id === leastTravel.id) labels.add("least_travel");
+    if (runnerUp && route.id === runnerUp.id) labels.add("runner_up");
     if (labels.size === 0) labels.add("pareto_alternative");
     return { route, labels: LABEL_ORDER.filter((l) => labels.has(l)) };
   });

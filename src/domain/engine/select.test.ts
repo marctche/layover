@@ -72,10 +72,12 @@ describe("selectAlternatives (objective labels)", () => {
     expect(byLabel).toEqual({ cheapest: "A>B", most_wanted: "A>C", least_travel: "B>C" });
   });
 
-  it("dedupes when one route wins every label and fills with other Pareto routes", () => {
+  it("dedupes when one route wins every label, then adds the dominated route as the runner up", () => {
     const best = plan("A>B", 100, 10, 50);
-    expect(pickRanked([best, plan("A>C", 200, 20, 10)], 3)).toEqual([
+    const worse = plan("A>C", 200, 20, 10);
+    expect(pickRanked([best, worse], 3)).toEqual([
       { route: best, labels: ["most_wanted", "cheapest", "least_travel"] },
+      { route: worse, labels: ["runner_up"] },
     ]);
   });
 
@@ -120,5 +122,46 @@ describe("selectAlternatives (objective labels)", () => {
     expect(pickRanked(front, 3).flatMap((p) => p.labels)).toContain("most_wanted");
     const legacy: TripInput = { ...input(), preferences: [{ travelerId: "T0", cityId: "C", score: 2 }] };
     expect(selectAlternatives(legacy, front, 3).alternatives.flatMap((p) => p.labels)).toContain("most_wanted");
+  });
+});
+
+describe("runner up", () => {
+  const top = plan("A>B", 100, 10, 50);
+
+  it("adds the cheapest dominated route with a different order when the front has one route", () => {
+    const dear = plan("A>C", 300, 40, 5);
+    const cheaper = plan("B>A", 200, 30, 5);
+    const picks = pickAlternatives([top, dear, cheaper], 3);
+    expect(picks.map((p) => p.route.id)).toEqual(["A>B", "B>A"]);
+    expect(picks[1]?.labels).toEqual(["runner_up"]);
+  });
+
+  it("breaks cost ties by least travel", () => {
+    const slow = plan("A>C", 200, 90, 5);
+    const quick = plan("B>A", 200, 30, 5);
+    expect(pickAlternatives([top, slow, quick], 3).map((p) => p.route.id)).toEqual(["A>B", "B>A"]);
+  });
+
+  it("prefers a different order, and falls back to a different night split when there is none", () => {
+    const shifted = { ...plan("A>B", 150, 15, 40), id: "A>B#nights", stops: top.stops.map((s, i) => ({ ...s, nights: i === 0 ? 3 : 1 })) };
+    const other = plan("B>A", 400, 50, 5);
+    expect(pickAlternatives([top, shifted, other], 3).map((p) => p.route.id)).toEqual(["A>B", "B>A"]);
+    const picks = pickAlternatives([top, shifted], 3);
+    expect(picks.map((p) => p.route.id)).toEqual(["A>B", "A>B#nights"]);
+    expect(picks[1]?.labels).toEqual(["runner_up"]);
+  });
+
+  it("leaves a front of two or more unchanged", () => {
+    const fast = plan("B>C", 150, 5, 50);
+    const dominated = plan("C>A", 900, 99, 1);
+    const picks = pickAlternatives([top, fast, dominated], 3);
+    expect(picks.map((p) => p.route.id).sort()).toEqual(["A>B", "B>C"]);
+    expect(picks.every((p) => !p.labels.includes("runner_up"))).toBe(true);
+  });
+
+  it("shows one route, with no padding, when only one feasible plan exists", () => {
+    const picks = pickAlternatives([top], 3);
+    expect(picks).toHaveLength(1);
+    expect(picks[0]?.labels).not.toContain("runner_up");
   });
 });

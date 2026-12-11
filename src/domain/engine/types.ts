@@ -129,7 +129,8 @@ export type AlternativeLabel =
   | "more_balanced"
   | "cheapest"
   | "least_travel"
-  | "pareto_alternative";
+  | "pareto_alternative"
+  | "runner_up";
 
 export interface RouteAlternative {
   labels: AlternativeLabel[];
