@@ -15,6 +15,8 @@ export const LOW_VS_PEERS_RATIO = 0.4;
 export const HIGH_VS_PEERS_RATIO = 2.5;
 /** A median of fewer values says little. */
 export const MIN_COMPARISON_SIZE = 3;
+/** Peers count only within this band of the item's own distance (0.5x to 2x). */
+export const PEER_KM_BAND = { min: 0.5, max: 2 } as const;
 /** Price per km means little on a hop this short (Shenzhen to Hong Kong). */
 export const MIN_PEER_KM = 150;
 
@@ -42,7 +44,11 @@ export function responseFlags(search: VerifiedSearch): PriceFlag[] {
 
 function peerFlags(item: Priced, peers: readonly Priced[]): PriceFlag[] {
   if (item.km < MIN_PEER_KM) return [];
-  const others = peers.filter((p) => p !== item && p.km >= MIN_PEER_KM);
+  // Fares do not scale with distance: short hops cost more per km than long legs, so only
+  // compare with legs of a similar length.
+  const others = peers.filter(
+    (p) => p !== item && p.km >= MIN_PEER_KM && p.km >= item.km * PEER_KM_BAND.min && p.km <= item.km * PEER_KM_BAND.max,
+  );
   if (others.length < MIN_COMPARISON_SIZE) return [];
 
   // Leaving the item out keeps one bad price from dragging its own benchmark.

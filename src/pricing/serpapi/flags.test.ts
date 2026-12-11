@@ -102,6 +102,19 @@ describe("reviewPrices", () => {
     expect(codes(usable.find((p) => p.id === "long"))).toEqual([]);
   });
 
+  it("does not hold a longer leg because short hops cost more per km (ARN to KEF against ARN to SVG)", () => {
+    const hops = [leg("svg", 120, 1100), leg("osl", 95, 520), leg("cph", 110, 520), leg("hel", 105, 400)];
+    const { held, usable } = reviewPrices([...hops, leg("kef", 100, 2400)]);
+    expect(held).toEqual([]);
+    expect(codes(usable.find((p) => p.id === "kef"))).toEqual([]);
+  });
+
+  it("still holds a low price when three peers sit within half to double its distance", () => {
+    const peers = [leg("p1", 300, 2000), leg("p2", 330, 2200), leg("p3", 310, 2100)];
+    const { held } = reviewPrices([...peers, leg("bad", 40, 2400)]);
+    expect(held.map((p) => p.id)).toEqual(["bad"]);
+  });
+
   it("keeps one outlier from hiding another", () => {
     const { held } = reviewPrices([...normal, leg("bad", 20, 1000), leg("worse", 1, 1000)]);
     expect(held.map((p) => p.id).sort()).toEqual(["bad", "worse"]);
