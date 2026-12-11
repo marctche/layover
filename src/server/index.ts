@@ -79,6 +79,7 @@ export {
   type RedeemResult,
 } from "./pending-invite";
 export { isPublicPath, joinTokenFromPath, signInRedirect } from "./proxy-rules";
-export { createRequestServices } from "./supabase-store";
+export { createRequestServices, type RequestStore } from "./supabase-store";
 export type { Services } from "./workspace";
 export type { Store, AuthGateway, InvitePreview, TripSummary, TripStage, AnswerZone } from "./store";
+export { addCityCost, tripAmountToMinor, getCityPrices, removeCityCost, DEFAULT_COST_SCOPE, type ManualPriceEntry } from "./member-prices";

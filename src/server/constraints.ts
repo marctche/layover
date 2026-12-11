@@ -1,5 +1,5 @@
-// Coordinator-only services for confirmed planning constraints and manual quotes, plus the
-// member-owned availability write. The database enforces the same rules through row-level
+// Coordinator-only services for confirmed planning constraints, plus member-owned manual
+// quotes and the member-owned availability write. The database enforces the same rules through row-level
 // security; checking the role here gives a clear error instead of a policy failure.
 import { nightsBetween } from "@/domain/dates/dates";
 import { MAX_TRIP_NIGHTS } from "@/domain/engine/validate";
@@ -97,10 +97,11 @@ export async function removeFixedEvent(store: Services, raw: unknown): Promise<v
   if (!(await store.deleteFixedEvent(tripId, eventId))) throw new ServiceError("not_found");
 }
 
-/** A price the coordinator looked up themselves. Always source "manual"; no field can change that. */
+/** A price a member found for a leg or fare. Always source "manual"; no field can change that. */
 export async function addManualQuote(store: Services, raw: unknown): Promise<QuoteRow> {
   const input = parseInput(addManualQuoteInput, raw);
-  const userId = await coordinator(store, input.tripId);
+  const userId = await requireUser(store);
+  await requireMember(store, input.tripId, userId);
   if (input.expiresAt !== null && Date.parse(input.expiresAt) <= Date.now()) {
     throw new ServiceError("invalid_input", "The expiry must be in the future");
   }
@@ -119,13 +120,25 @@ export async function addManualQuote(store: Services, raw: unknown): Promise<Quo
     amountMinor: input.amountMinor,
     currency: input.currency,
     expiresAt: input.expiresAt,
+    scope: input.scope,
   });
 }
 
+/** The author removes their own manual quote; the coordinator removes shared manual ones only. */
 export async function removeQuote(store: Services, raw: unknown): Promise<void> {
   const { tripId, quoteId } = parseInput(removeQuoteInput, raw);
-  await coordinator(store, tripId);
+  const userId = await requireUser(store);
+  const role = await requireMember(store, tripId, userId);
+  // The caller's visible rows only: another member's `mine` quote is not found, not forbidden.
+  const row = (await store.listQuotes(tripId)).find((q) => q.id === quoteId);
+  if (!row || row.source !== "manual") throw new ServiceError("not_found");
+  if (!canRemoveManual(row, userId, role)) throw new ServiceError("forbidden");
   if (!(await store.deleteQuote(tripId, quoteId))) throw new ServiceError("not_found");
+}
+
+/** Shared rule for manual prices: authors remove their own, the coordinator removes shared ones. */
+export function canRemoveManual(row: { createdBy: string | null; scope: "shared" | "mine" }, userId: string, role: "coordinator" | "member"): boolean {
+  return row.createdBy === userId || (role === "coordinator" && row.scope === "shared");
 }
 
 /** Replaces the caller's own availability. There is no way to name another member. */

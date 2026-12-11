@@ -144,6 +144,8 @@ const quoteBase = {
   durationMinutes: z.number().int().min(1).max(100_000),
   amountMinor: minorUnits,
   currency,
+  /** `mine` counts for the author only; `shared` for everyone. Default: mine (a fare is what that member pays). */
+  scope: z.enum(["shared", "mine"]).default("mine"),
   /** Quotes do not need to expire; when they do, it must be in the future. */
   expiresAt: z.iso.datetime().nullable().default(null),
 };
@@ -177,6 +179,26 @@ export const addManualQuoteInput = z.discriminatedUnion("kind", [
 ]);
 
 export const removeQuoteInput = z.object({ tripId: z.uuid(), quoteId: z.uuid() }).strict();
+
+// A member's own price for a city: lodging (a total, optionally with the stay dates) or daily spend
+// (per day). The currency is the trip's, set server-side. Scope defaults by category in the service.
+export const addCityCostInput = z
+  .object({
+    tripId: z.uuid(),
+    destinationId: z.uuid(),
+    category: z.enum(["lodging", "daily_spend"]),
+    amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    scope: z.enum(["shared", "mine"]).optional(),
+    checkIn: isoDate.nullable().default(null),
+    checkOut: isoDate.nullable().default(null),
+  })
+  .strict()
+  .refine((v) => (v.checkIn === null) === (v.checkOut === null), { message: "Give both stay dates or neither", path: ["checkOut"] })
+  .refine((v) => v.checkIn === null || v.checkOut === null || v.checkOut > v.checkIn, { message: "Check-out must be after check-in", path: ["checkOut"] })
+  .refine((v) => v.category === "lodging" || v.checkIn === null, { message: "Stay dates apply to lodging only", path: ["checkIn"] });
+
+export const removeCityCostInput = z.object({ tripId: z.uuid(), costId: z.uuid() }).strict();
+export const cityPricesInput = z.object({ tripId: z.uuid(), destinationId: z.uuid() }).strict();
 
 export const setMyAvailabilityInput = z
   .object({

@@ -5,7 +5,6 @@ import { createServiceDb } from "@/db/service";
 import { isBudgetBand } from "@/domain/budget/bands";
 import { ServiceError } from "./errors";
 import { createPricingStore, type PricingStore } from "./pricing-store";
-import type { Services } from "./workspace";
 import type {
   AnswerZone,
   AuthGateway,
@@ -199,10 +198,12 @@ const toScenario = (r: Row): ScenarioRow => ({
 });
 const SCENARIO_COLUMNS = "id, engine_version, input_hash, ok, created_by, created_at, result";
 
-export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts"> {
+export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts" | "insertManualCityCost" | "deleteCityCost"> {
   const pricing = createPricingStore(db);
   return {
     listCityCosts: (tripId) => pricing.listCityCosts(tripId),
+    insertManualCityCost: (input) => pricing.insertManualCityCost(input),
+    deleteCityCost: (tripId, id) => pricing.deleteCityCost(tripId, id),
 
     async currentUserId() {
       // getUser asks the auth server to validate the token, unlike reading the cookie.
@@ -826,7 +827,9 @@ export function createAuthGateway(db: SupabaseClient): AuthGateway {
 }
 
 /** Store and auth gateway bound to the current request's session cookie. */
-export async function createRequestServices(): Promise<{ store: Services; auth: AuthGateway }> {
+export type RequestStore = ReturnType<typeof createSupabaseStore>;
+
+export async function createRequestServices(): Promise<{ store: RequestStore; auth: AuthGateway }> {
   const db = await createServerDb();
   return { store: createSupabaseStore(db), auth: createAuthGateway(db) };
 }

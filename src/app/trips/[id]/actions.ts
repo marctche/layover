@@ -8,11 +8,13 @@ import type { BudgetBand } from "@/domain/budget/bands";
 import { parseMajorToMinor } from "@/domain/money/money";
 import {
   acceptSuggestion,
+  addCityCost,
   advanceTripStage,
   createInvite,
   createRequestServices,
   dismissSuggestion,
   proposeFixedEvent,
+  removeCityCost,
   removeMember,
   revokeInvite,
   saveMyRankingBoard,
@@ -20,6 +22,7 @@ import {
   setOwnBudgetAmount,
   suggestCity,
   suggestCountry,
+  tripAmountToMinor,
   updateDestinationConstraint,
 } from "@/server";
 
@@ -128,4 +131,28 @@ export async function removeMemberAction(_prev: FormState, formData: FormData): 
   }
   refresh(tripId);
   return { ok: true };
+}
+
+/** A member's own price for a city. The amount is read in the trip currency; scope defaults by category. */
+export async function addCityCostAction(
+  tripId: string,
+  destinationId: string,
+  input: { category: string; amount: string; scope?: string; checkIn?: string; checkOut?: string },
+): Promise<ActionResult> {
+  return run(tripId, "Check the amount and the stay dates.", async (s) => {
+    const amountMinor = await tripAmountToMinor(s, tripId, input.amount);
+    await addCityCost(s, {
+      tripId,
+      destinationId,
+      category: input.category,
+      amountMinor,
+      ...(input.scope ? { scope: input.scope } : {}),
+      checkIn: input.checkIn || null,
+      checkOut: input.checkOut || null,
+    });
+  });
+}
+
+export async function removeCityCostAction(tripId: string, costId: string): Promise<ActionResult> {
+  return run(tripId, "That price could not be removed.", (s) => removeCityCost(s, { tripId, costId }));
 }
