@@ -48,26 +48,55 @@ export class SerpApiError extends Error {
 export const scrubKey = (text: string, apiKey: string): string =>
   apiKey ? text.split(apiKey).join("[redacted]").split(encodeURIComponent(apiKey)).join("[redacted]") : text;
 
-export type FetchLike = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+/** A SerpApi call that has not answered in this long is given up on. */
+export const SERPAPI_TIMEOUT_MS = 10_000;
+
+export const secondsLabel = (ms: number): string => `${ms / 1000} s`;
+
+/** The call did not answer in time. It may still have been billed, so callers count it as spent. */
+export class SerpApiTimeoutError extends SerpApiError {
+  constructor(ms: number) {
+    super(`timed out after ${secondsLabel(ms)}`);
+    this.name = "SerpApiTimeoutError";
+  }
+}
+
+export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
 /** Returns the response text with the key removed. Throws a SerpApiError that names neither URL nor key. */
-export async function searchOnce(params: SearchParams, deps: { apiKey: string; fetch: FetchLike }): Promise<string> {
+export async function searchOnce(params: SearchParams, deps: { apiKey: string; fetch: FetchLike; timeoutMs?: number }): Promise<string> {
   if (!deps.apiKey) throw new SerpApiError("SERPAPI_API_KEY is not set");
   const url = `${SEARCH_URL}?${new URLSearchParams({ ...params, api_key: deps.apiKey }).toString()}`;
+  const timeoutMs = deps.timeoutMs ?? SERPAPI_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new SerpApiTimeoutError(timeoutMs));
+    }, timeoutMs);
+  });
 
-  let response: Awaited<ReturnType<FetchLike>>;
+  const work = async (): Promise<string> => {
+    let response: Awaited<ReturnType<FetchLike>>;
+    try {
+      response = await deps.fetch(url, { signal: controller.signal });
+    } catch {
+      throw new SerpApiError("network error reaching the provider");
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch {
+      throw new SerpApiError(`HTTP ${response.status}: unreadable body`);
+    }
+    // A provider error body is JSON with an `error` field; verification turns it into a miss.
+    if (!response.ok && !text.trimStart().startsWith("{")) throw new SerpApiError(`HTTP ${response.status}`);
+    return scrubKey(text, deps.apiKey);
+  };
   try {
-    response = await deps.fetch(url);
-  } catch {
-    throw new SerpApiError("network error reaching the provider");
+    return await Promise.race([work(), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
-  let text: string;
-  try {
-    text = await response.text();
-  } catch {
-    throw new SerpApiError(`HTTP ${response.status}: unreadable body`);
-  }
-  // A provider error body is JSON with an `error` field; verification turns it into a miss.
-  if (!response.ok && !text.trimStart().startsWith("{")) throw new SerpApiError(`HTTP ${response.status}`);
-  return scrubKey(text, deps.apiKey);
 }

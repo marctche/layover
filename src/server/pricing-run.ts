@@ -128,11 +128,12 @@ export async function saveRoutesAfterRun(
 function anthropicClient(apiKey: string): SpendClient {
   return {
     messages: {
-      async create(params) {
+      async create(params, opts) {
         const res = await fetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
           body: JSON.stringify(params),
+          signal: opts?.signal,
         });
         // The status rides on the error so the provider can tell a rejected key from a flaky call.
         if (!res.ok) throw Object.assign(new Error(`Anthropic request failed with status ${res.status}`), { status: res.status });
@@ -154,7 +155,7 @@ export async function runTripPricing(input: { tripId: string; reason: RunReason;
     store: pricing,
     loadTrip: (tripId) => loadPricingTrip(loader, tripId),
     mostWantedStays: (tripId) => mostWantedStays(loader, tripId, now()),
-    search: async (params) => ({ text: await searchOnce(params, { apiKey: serpKey, fetch: (url) => fetch(url) }), fetchedAt: now().toISOString() }),
+    search: async (params) => ({ text: await searchOnce(params, { apiKey: serpKey, fetch: (url, init) => fetch(url, init) }), fetchedAt: now().toISOString() }),
     dailySpend: createDailySpendProvider({
       client: anthropicClient(process.env.ANTHROPIC_API_KEY ?? ""),
       cache: {

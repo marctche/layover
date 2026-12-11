@@ -10,6 +10,11 @@ export const DAILY_SPEND_MAX_SEARCHES = 5;
 /** Start of the reason when the provider refuses the API key; the service does not retry these. */
 export const KEY_REJECTED = "provider rejected the key";
 const MAX_TOKENS = 4096;
+/** The request uses web search and is slow, so it gets longer than a SerpApi call. */
+export const DAILY_SPEND_TIMEOUT_MS = 60_000;
+const TIMED_OUT = "timed out";
+/** A timed-out request is not retried: it would only wait out the limit again. */
+export const isTimeoutReason = (reason: string): boolean => reason.startsWith(TIMED_OUT);
 
 /** The slice of the Anthropic SDK this provider uses; tests inject a fake. */
 export interface SpendClient {
@@ -20,7 +25,7 @@ export interface SpendClient {
       system: string;
       tools: ReadonlyArray<Record<string, unknown>>;
       messages: ReadonlyArray<{ role: "user"; content: string }>;
-    }): Promise<{ stop_reason: string | null; content: ReadonlyArray<{ type: string; text?: string }> }>;
+    }, opts?: { signal?: AbortSignal }): Promise<{ stop_reason: string | null; content: ReadonlyArray<{ type: string; text?: string }> }>;
   };
 }
 
@@ -81,7 +86,9 @@ export function createDailySpendProvider(deps: {
   client: SpendClient;
   cache: DailySpendCache;
   now?: () => Date;
+  timeoutMs?: number;
 }): DailySpendProvider {
+  const timeoutMs = deps.timeoutMs ?? DAILY_SPEND_TIMEOUT_MS;
   const now = deps.now ?? (() => new Date());
   const missing = (reason: string): DailySpendResult => ({ status: "missing", reason });
 
@@ -91,19 +98,37 @@ export function createDailySpendProvider(deps: {
       if (hit) return { status: "ok", estimate: hit, cached: true };
 
       let res;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve("timeout");
+        }, timeoutMs);
+      });
       try {
-        res = await deps.client.messages.create({
-          model: DAILY_SPEND_MODEL,
-          max_tokens: MAX_TOKENS,
-          system: SYSTEM,
-          tools: [{ type: "web_search_20260318", name: "web_search", max_uses: DAILY_SPEND_MAX_SEARCHES }],
-          messages: [{ role: "user", content: `City: ${city}. Year: ${year}. Estimate daily spend per person.` }],
-        });
+        const call = deps.client.messages.create(
+          {
+            model: DAILY_SPEND_MODEL,
+            max_tokens: MAX_TOKENS,
+            system: SYSTEM,
+            tools: [{ type: "web_search_20260318", name: "web_search", max_uses: DAILY_SPEND_MAX_SEARCHES }],
+            messages: [{ role: "user", content: `City: ${city}. Year: ${year}. Estimate daily spend per person.` }],
+          },
+          { signal: controller.signal },
+        );
+        // The aborted request rejects later; that rejection is expected and must not go unhandled.
+        call.catch(() => undefined);
+        const first = await Promise.race([call, timeout]);
+        if (first === "timeout") return missing(`${TIMED_OUT} after ${timeoutMs / 1000} s`);
+        res = first;
       } catch (err) {
         const status = (err as { status?: unknown } | null)?.status;
         // A rejected key never fixes itself, so say so instead of "request failed".
         if (status === 401 || status === 403) return missing(`${KEY_REJECTED} (status ${status})`);
         return missing("Claude request failed");
+      } finally {
+        clearTimeout(timer);
       }
       if (res.stop_reason !== "end_turn") return missing(`Claude stopped with ${res.stop_reason ?? "no reason"}`);
 

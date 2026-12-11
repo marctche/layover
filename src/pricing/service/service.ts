@@ -15,8 +15,8 @@ import { buildHotelParams, priceCityHotels } from "../hotels/hotels";
 import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
 import { cacheKey, type SearchCache } from "../serpapi/cache";
-import type { SearchParams } from "../serpapi/client";
-import { KEY_REJECTED } from "../daily-spend/claude";
+import { SerpApiTimeoutError, type SearchParams } from "../serpapi/client";
+import { isTimeoutReason, KEY_REJECTED } from "../daily-spend/claude";
 import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress, StayDates } from "./types";
 
 export const FLIGHTS_PROVIDER = "serpapi_google_flights";
@@ -174,6 +174,7 @@ async function priceLodging(
   }
   let fetched: { text: string; fetchedAt: string } | null = hit;
   let rejectedStatus: number | null = null;
+  let timedOut: string | null = null;
   const attempt = () =>
     priceCityHotels(query, {
       search: async (p) => {
@@ -182,6 +183,7 @@ async function priceLodging(
         try {
           fetched = await deps.search(p);
         } catch (err) {
+          if (err instanceof SerpApiTimeoutError) timedOut = err.message;
           const m = /HTTP (401|403)\b/.exec(err instanceof Error ? err.message : "");
           if (m) rejectedStatus = Number(m[1]);
           throw err;
@@ -192,14 +194,14 @@ async function priceLodging(
   let result = await attempt();
   // One retry for a failed provider call. It is a paid call, so it needs room under the caps; a
   // rejected key is not retried.
-  if (!result.ok && result.reason === "provider_error" && rejectedStatus === null && !hit && remaining() >= 1) {
+  if (!result.ok && result.reason === "provider_error" && rejectedStatus === null && timedOut === null && !hit && remaining() >= 1) {
     await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
     fetched = null;
     result = await attempt();
   }
   if (!result.ok) {
     if (!hit && fetched && hasErrorBody((fetched as { text: string }).text)) await recordProviderFailure(deps, params, fetched as { text: string; fetchedAt: string });
-    state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : `hotels: ${result.reason}`);
+    state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : timedOut !== null ? `hotels: ${timedOut}` : `hotels: ${result.reason}`);
     return "missing";
   }
   if (!hit && fetched) {
@@ -261,7 +263,7 @@ async function priceDailySpend(
     let res = await ask();
     // One retry for a failed call (a paid request, so it needs room under the caps). A rejected key
     // is not retried.
-    if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && remaining() >= 1) {
+    if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && !isTimeoutReason(res.reason) && remaining() >= 1) {
       await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
       res = await ask();
     }

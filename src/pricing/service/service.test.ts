@@ -8,6 +8,7 @@ import type { DailySpendProvider, DailySpendResult } from "../daily-spend/claude
 import type { FxProvider } from "../fx/ecb";
 import { fakeSearch } from "../run.fixtures";
 import { cacheKey } from "../serpapi/cache";
+import { SerpApiTimeoutError } from "../serpapi/client";
 import type { SearchParams } from "../serpapi/client";
 import { buildHotelParams } from "../hotels/hotels";
 import { priceTrip } from "./service";
@@ -253,6 +254,60 @@ describe("provider error bodies", () => {
     h.deps.search = async (params) => (params.engine === "google_hotels" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
     const out = await priceTrip(h.deps, request);
     expect(out.status).not.toBe("failed");
+  });
+});
+
+describe("timeouts", () => {
+  it("marks a timed-out hotels call missing with a clear note, does not retry it, and counts it as spent", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    h.deps.search = async (params) => {
+      if (params.engine === "google_hotels" && params.q === "Hotels in Rome, Italy") {
+        h.calls.push(params);
+        throw new SerpApiTimeoutError(10_000);
+      }
+      return real(params);
+    };
+    const out = await priceTrip(h.deps, request);
+    const rome = progressOf(out).cities.rome;
+    expect(rome?.lodging).toBe("missing");
+    expect(rome?.notes).toContain("hotels: timed out after 10 s");
+    expect(h.calls.filter((c) => c.q === "Hotels in Rome, Italy")).toHaveLength(1);
+    expect(progressOf(out).cities.paris?.lodging).toBe("priced");
+    // Every call counts, the timed-out one included.
+    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+  });
+
+  it("records a timed-out flights call as missing with the timeout detail, and counts it", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    let timedOut = 0;
+    h.deps.search = async (params) => {
+      if (params.engine === "google_flights" && timedOut === 0) {
+        timedOut++;
+        h.calls.push(params);
+        throw new SerpApiTimeoutError(10_000);
+      }
+      return real(params);
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).missing.some((m) => m.kind !== "hotels" && m.detail === "timed out after 10 s")).toBe(true);
+    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+  });
+
+  it("does not retry a timed-out daily-spend request but still counts it", async () => {
+    const asked: string[] = [];
+    const provider: DailySpendProvider = {
+      async estimate({ city }) {
+        asked.push(city);
+        return city.startsWith("Rome") ? { status: "missing", reason: "timed out after 60 s" } : (await fakeDailySpend().provider.estimate({ city, year: 2026 }));
+      },
+    };
+    const h = harness({ dailySpend: { asked, provider } });
+    const out = await priceTrip(h.deps, request);
+    expect(asked.filter((c) => c.startsWith("Rome"))).toHaveLength(1);
+    expect(progressOf(out).cities.rome?.notes).toContain("daily spend: timed out after 60 s");
+    expect(out.searchesUsed).toBe(h.calls.length + asked.length);
   });
 });
 

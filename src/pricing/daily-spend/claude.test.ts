@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createDailySpendProvider, DAILY_SPEND_MODEL, type DailySpendCache, type DailySpendEstimate, type SpendClient } from "./claude";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDailySpendProvider, isTimeoutReason, DAILY_SPEND_TIMEOUT_MS, DAILY_SPEND_MODEL, type DailySpendCache, type DailySpendEstimate, type SpendClient } from "./claude";
 
 const GOOD = { currency: "JPY", low: 6000, typical: 9000, high: 15000, sources: ["https://example.com/tokyo-costs"] };
 
@@ -137,5 +137,27 @@ describe("daily spend provider", () => {
     });
     const p = createDailySpendProvider({ client, cache: memoryCache().cache, now });
     expect(await p.estimate(req)).toEqual({ status: "missing", reason: "Claude request failed" });
+  });
+});
+
+describe("daily spend timeout", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("gives up after 60 s with a clear reason, caches nothing, and aborts the request", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const client: SpendClient = { messages: { create: (_p, opts) => ((signal = opts?.signal), new Promise<never>(() => {})) } };
+    const { cache, store } = memoryCache();
+    const p = createDailySpendProvider({ client, cache, now });
+    const pending = p.estimate(req);
+    await vi.advanceTimersByTimeAsync(DAILY_SPEND_TIMEOUT_MS - 1);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const r = await pending;
+    expect(r).toEqual({ status: "missing", reason: "timed out after 60 s" });
+    expect(isTimeoutReason((r as { reason: string }).reason)).toBe(true);
+    expect(signal?.aborted).toBe(true);
+    expect(store.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
