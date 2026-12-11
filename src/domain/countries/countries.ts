@@ -12,10 +12,15 @@ const CATALOG = cities as City[];
 
 const regionNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
 
+// Retired ISO codes still resolve in Intl.DisplayNames and share English names with their successors
+// (FX with FR, UK with GB), so the inversion below would let them win. They are never real countries.
+const RETIRED = new Set(["AN", "BU", "CS", "DD", "DY", "FX", "HV", "NH", "RH", "SU", "TP", "UK", "VD", "YD", "YU", "ZR"]);
+
 const codeByName = new Map<string, string>();
 for (let a = 65; a <= 90; a++) {
   for (let b = 65; b <= 90; b++) {
     const code = String.fromCharCode(a, b);
+    if (RETIRED.has(code)) continue;
     const name = regionNames.of(code);
     if (name && name !== code) codeByName.set(name, code);
   }

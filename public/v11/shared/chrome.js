@@ -197,7 +197,7 @@
     var bellBtn = $('#bell-btn'), bellPop = $('#bell-pop'), notes = $('#notes'), markRead = $('#mark-read');
     if (bellBtn && bellPop && notes && T) {
       var renderNotes = function () {
-        notes.innerHTML = T.notifications.map(function (n) {
+        notes.innerHTML = !T.notifications.length ? '<li class="note-empty">No price changes yet</li>' : T.notifications.map(function (n) {
           return '<li class="note' + (n.unread ? ' is-unread' : '') + '">' +
             avatar(n.who) + '<div><p>' + esc(n.text) + '</p><p class="note__meta">' + esc(n.when) + '</p></div></li>';
         }).join('');

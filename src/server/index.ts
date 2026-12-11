@@ -75,6 +75,7 @@ export {
   pendingInviteCookie,
   redeemPendingInvite,
   resolveInviteConfirmation,
+  resolvePostSignIn,
   type ConfirmationState,
   type RedeemResult,
 } from "./pending-invite";

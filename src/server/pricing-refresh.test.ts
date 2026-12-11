@@ -7,6 +7,8 @@ import {
   MANUAL_REFRESH_COOLDOWN_MS,
   authorizeCron,
   authorizeManualRefresh,
+  countsAgainstLimit,
+  latestRunStatus,
   refreshPanel,
   runScheduledRefresh,
   selectScheduledTrips,
@@ -174,6 +176,14 @@ describe("authorizeManualRefresh", () => {
     await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).resolves.toBeTruthy();
   });
 
+  it("does not count a refresh that failed outright against the hourly limit", async () => {
+    const w = await world();
+    w.setManual(runRow({ status: "failed", searchesUsed: 15, createdAt: ago(60_000) }));
+    await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).resolves.toBeTruthy();
+    w.setManual(runRow({ status: "partial", createdAt: ago(60_000) }));
+    await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("tells the coordinator how long to wait", async () => {
     const w = await world();
     w.setManual(runRow({ createdAt: ago(20 * 60_000) }));
@@ -195,6 +205,24 @@ describe("authorizeManualRefresh", () => {
     const w = await world();
     w.db.data(w.tripId).trip.stage = "approved";
     await expect(authorizeManualRefresh(w.store(w.alice), { tripId: w.tripId }, NOW)).rejects.toMatchObject({ code: "conflict" });
+  });
+});
+
+describe("countsAgainstLimit", () => {
+  it("skips only a failed run", () => {
+    expect(countsAgainstLimit(null)).toBe(false);
+    expect(countsAgainstLimit(runRow({ status: "failed", searchesUsed: 2 }))).toBe(false);
+    expect(countsAgainstLimit(runRow({ status: "succeeded" }))).toBe(true);
+    expect(countsAgainstLimit(runRow({ status: "running" }))).toBe(true);
+  });
+});
+
+describe("latestRunStatus", () => {
+  it("shows members the latest run and refuses outsiders", async () => {
+    const w = await world();
+    w.setLatest(runRow({ id: "r9", status: "failed" }));
+    await expect(latestRunStatus(w.store(w.bob), w.tripId)).resolves.toEqual({ run: { id: "r9", status: "failed" } });
+    await expect(latestRunStatus(w.store(w.eve), w.tripId)).rejects.toMatchObject({ code: "not_found" });
   });
 });
 

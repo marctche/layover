@@ -1,7 +1,7 @@
 import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { requestOrigin } from "@/app/_lib/request";
-import { createInvite, createRequestServices, createTripSetup } from "@/server";
+import { createInvite, createRequestServices, createTripSetup, ServiceError } from "@/server";
 import { startTripPricing } from "@/server/pricing-progress";
 import { runTripPricing } from "@/server/pricing-run";
 import { resolveCatalogId } from "@/ui/v11/catalog";
@@ -64,6 +64,8 @@ export async function POST(request: Request) {
     if (userId) after(() => startTripPricing({ tripId, userId }, { price: (i) => runTripPricing(i), log: (m) => console.error(m) }));
     return NextResponse.json({ tripId, inviteLink: `${await requestOrigin()}/join/${token}` });
   } catch (error) {
+    // Setup validation messages are written for the user ("Choose cities from inside the countries you picked.").
+    if (error instanceof ServiceError && error.code === "invalid_input" && error.message) return NextResponse.json({ error: error.message }, { status: 400 });
     return failure(error, fallback);
   }
 }

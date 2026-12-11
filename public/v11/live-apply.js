@@ -93,6 +93,53 @@
     var meterHost = $('#step-meter'); if (meterHost && idx > 0) meterHost.hidden = true;
   }
 
+
+  /* next step: follows the stage. Suggest and rate keeps trip.js's rating postcard and adds the way on. */
+  (function () {
+    var stack = $('#next-stack'), U = g.LAYOVER_URLS || {};
+    if (!stack) return;
+    var stage = L.stage, coord = L.viewerRole === 'coordinator';
+    var esc = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    function card(title, lines, link, label) {
+      stack.classList.remove('is-stacked');
+      stack.innerHTML = '<article class="postcard" data-pos="0" aria-labelledby="next-h"><div class="postcard__msg">' +
+        '<div class="postcard__top"><p class="postcard__for">Your next step</p></div>' +
+        '<h2 id="next-h">' + esc(title) + '</h2>' +
+        (lines.length ? '<ul class="postcard__list">' + lines.map(function (l) { return '<li><span>' + esc(l) + '</span></li>'; }).join('') + '</ul>' : '') +
+        (link ? '<a class="btn btn--primary" id="next-go" href="' + esc(link) + '">' + esc(label) + '</a>' : '') +
+        '</div></article>';
+    }
+    if (stage === 'rank_cities') {
+      if (!L.rankableCount) card('Nothing to rank yet', [], '', '');
+      else if (L.viewerRanked) card('Waiting for others', (L.waitingOn || []).length ? ['Still ranking: ' + L.waitingOn.join(', ')] : ['Everyone has ranked.'], U.rank, 'Review your ranking');
+      else card('Rank your favourites', [], U.rank, 'Rank cities');
+    } else if (stage === 'compare_routes') {
+      card('Compare routes', [], U.routes, 'Go to routes');
+    } else if (stage === 'approved') {
+      card('Trip approved', [], U.routes, 'See the route');
+    } else if (stage === 'suggest_and_rate') {
+      var box = doc.createElement('div');
+      box.id = 'start-ranking';
+      stack.parentNode.insertBefore(box, stack.nextSibling);
+      if (coord) {
+        var b = doc.createElement('button'); b.type = 'button'; b.className = 'btn btn--outline'; b.textContent = 'Start ranking';
+        var msg = doc.createElement('span'); msg.setAttribute('role', 'status');
+        b.addEventListener('click', function () {
+          var left = T.order.filter(function (id) { return T.isSuggested(T.city(id)); }).length;
+          if (!g.confirm(left ? left + (left === 1 ? ' suggestion is' : ' suggestions are') + ' still open. Start ranking anyway?' : 'Start ranking? Everyone ranks their favourite cities next.')) return;
+          b.disabled = true; msg.textContent = 'Starting';
+          fetch('/api/v11/trips/' + encodeURIComponent(L.tripId) + '/advance', { method: 'POST', credentials: 'same-origin' })
+            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Could not start ranking.'); }); })
+            .then(function () { g.location.href = U.rank; })
+            .catch(function (e) { b.disabled = false; msg.textContent = e.message || 'Could not start ranking.'; });
+        });
+        box.appendChild(b); box.appendChild(msg);
+      } else {
+        box.textContent = 'Ranking has not started. ' + T.coordinatorName() + ' starts it.';
+      }
+    }
+  })();
+
   /* nothing here is made up any more */
   var tag = $('#demo-tag'); if (tag && tag.parentNode && tag.parentNode.parentNode) tag.parentNode.parentNode.remove();
   var foot = $('.foot__demo'); if (foot) foot.remove();

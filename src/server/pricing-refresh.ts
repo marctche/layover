@@ -3,10 +3,10 @@
 // and who may ask. Everything here takes injected stores and a price function, so it is tested
 // without a database or a provider.
 import { timingSafeEqual } from "node:crypto";
-import { requireCoordinator, requireUser } from "./access";
+import { requireCoordinator, requireMember, requireUser } from "./access";
 import { ServiceError } from "./errors";
 import { PRICING_STALE_MS } from "./pricing-progress";
-import type { PricingStore, RunReason } from "./pricing-store";
+import type { PricingRunRow, PricingStore, RunReason } from "./pricing-store";
 import { parseInput, tripScopedInput } from "./schemas";
 import type { Store } from "./store";
 import type { Caps } from "@/pricing/service/types";
@@ -87,6 +87,14 @@ export async function runScheduledRefresh(deps: ScheduledDeps): Promise<Schedule
   return result;
 }
 
+/**
+ * A manual run counts against the hourly limit unless it failed outright (nothing got priced), so a
+ * refresh that dies at start can be retried. The per-trip and daily search caps still bound the cost.
+ */
+export function countsAgainstLimit(run: Pick<PricingRunRow, "status"> | null): boolean {
+  return run !== null && run.status !== "failed";
+}
+
 type ManualStore = Store & Pick<PricingStore, "latestRunWithReason" | "latestPricingRun">;
 
 /**
@@ -107,7 +115,7 @@ export async function authorizeManualRefresh(store: ManualStore, raw: unknown, n
     throw new ServiceError("conflict", "Prices are being refreshed now.");
   }
   const last = await store.latestRunWithReason(tripId, "manual_refresh");
-  if (last) {
+  if (last && countsAgainstLimit(last)) {
     const wait = Date.parse(last.createdAt) + MANUAL_REFRESH_COOLDOWN_MS - now.getTime();
     if (wait > 0) {
       const minutes = Math.ceil(wait / 60_000);
@@ -115,6 +123,18 @@ export async function authorizeManualRefresh(store: ManualStore, raw: unknown, n
     }
   }
   return { tripId, userId };
+}
+
+/** The trip's latest pricing run, for members only. The refresh button polls it after starting a run. */
+export async function latestRunStatus(
+  store: Store & Pick<PricingStore, "latestPricingRun">,
+  rawTripId: string,
+): Promise<{ run: { id: string; status: PricingRunRow["status"] } | null }> {
+  const { tripId } = parseInput(tripScopedInput, { tripId: rawTripId });
+  const userId = await requireUser(store);
+  await requireMember(store, tripId, userId);
+  const run = await store.latestPricingRun(tripId);
+  return { run: run ? { id: run.id, status: run.status } : null };
 }
 
 export interface RefreshPanel {

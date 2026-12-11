@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
 import { createRequestServices, getLabView, getRoutesView } from "@/server";
 import { buildLiveLab } from "@/ui/v11/live-routes";
@@ -12,7 +13,8 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/trips/[id]/l
   const { id } = await ctx.params;
   const raw = request.nextUrl.searchParams.get("route") ?? "";
   const here = `/trips/${encodeURIComponent(id)}/lab?route=${encodeURIComponent(raw)}`;
-  const { live } = await loadTripPage(id, here);
+  const { view, live } = await loadTripPage(id, here);
+  if (view.stage === "rank_cities" && view.viewerRole !== "coordinator" && !view.viewerRanked) redirect(`/trips/${encodeURIComponent(id)}/rank`);
   const { store } = await createRequestServices();
   const routes = await getRoutesView(store, { tripId: id });
   const ready = routes.availability.state === "ready" ? routes.availability.routes : [];
