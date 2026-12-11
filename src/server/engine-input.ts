@@ -17,7 +17,7 @@ import type {
 } from "./store";
 
 /** Bump when the engine's behaviour changes, so saved runs are not reused across versions. */
-export const ENGINE_VERSION = "2026-12-11.1";
+export const ENGINE_VERSION = "2026-12-11.2";
 
 /** The one home every traveler departs from. Per-member home airports are stored but not mapped yet. */
 export const HOME_ID = "home";
@@ -158,18 +158,30 @@ function pickCost(rows: CityCostRow[], viewerId: string | undefined, currency: s
   return usable.filter((r) => r.source !== "manual").sort((a, b) => (SOURCE_RANK[a.source] ?? 9) - (SOURCE_RANK[b.source] ?? 9) || newest(a, b))[0] ?? null;
 }
 
+/** Travelers share rooms two to a room; an odd one out (a solo traveler, the third of three) takes a full room. */
+export const ROOM_SIZE = 2;
+
+/** Rooms a group of `travelers` needs. */
+export const roomsFor = (travelers: number): number => Math.ceil(Math.max(1, travelers) / ROOM_SIZE);
+
 /**
- * Per-person amounts for one row. Machine rows are already per person per night (or day).
- * A manual `mine` entry is what the member pays; a manual `shared` one is a group total split
- * over every member. A lodging stay with known dates is spread over its nights.
+ * Per-person amounts for one row. Daily spend rows are already per person per day. A machine lodging
+ * row is the nightly rate of one room, so a person pays that rate times the rooms the group needs,
+ * split over the group (1 traveler pays a full room, 2 pay half each, 3 take 2 rooms and pay two thirds each).
+ * A manual `mine` entry is what the member pays; a manual `shared` one is a group total split over every
+ * member. A manual lodging stay with known dates is spread over its nights.
  */
 function costQuote(row: CityCostRow, memberCount: number, currency: string): { quote: Quote; range: PriceRange } {
+  let multiplier = 1;
   let divisor = 1;
   if (row.source === "manual") {
     if (row.scope === "shared") divisor *= Math.max(1, memberCount);
     if (row.category === "lodging" && row.pricedCheckIn && row.pricedCheckOut) divisor *= nightsBetween(row.pricedCheckIn, row.pricedCheckOut);
+  } else if (row.category === "lodging") {
+    multiplier = roomsFor(memberCount);
+    divisor = Math.max(1, memberCount);
   }
-  const at = (minor: number) => money(Math.round(minor / divisor), currency);
+  const at = (minor: number) => money(Math.round((minor * multiplier) / divisor), currency);
   const quote: Quote = { price: at(row.midMinor), source: row.source, fetchedAt: row.fetchedAt };
   if (row.provider !== null) quote.provider = row.provider;
   return { quote, range: { low: at(row.lowMinor), high: at(row.highMinor) } };

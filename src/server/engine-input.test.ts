@@ -42,9 +42,10 @@ function cost(over: Partial<CityCostRow> = {}): CityCostRow {
     id: randomUUID(),
     destinationId: tokyo,
     category: "lodging",
-    lowMinor: 4000,
-    midMinor: 6000,
-    highMinor: 9000,
+    // A machine lodging row is the nightly rate of one room; with two members each pays half.
+    lowMinor: 8000,
+    midMinor: 12000,
+    highMinor: 18000,
     currency: "USD",
     source: "live",
     provider: "serpapi_google_hotels",
@@ -312,6 +313,37 @@ const tokyoCosts = (snap: EngineSnapshot, viewerId?: string) =>
   costsFor(snap, viewerId).input.cityCosts.find((c) => c.cityId === tokyo)!;
 const withTokyo = (rows: CityCostRow[]) => snapshot({ cityCosts: [...fullCosts([seoul]), ...rows, ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
 
+describe("lodging scales with group size", () => {
+  const member = (n: number) => ({ userId: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, role: "member" as const, displayName: `M${n}`, homeAirport: null });
+  const perPerson = (travelers: number, rate = 12000) => {
+    const base = snapshot();
+    const members = Array.from({ length: travelers }, (_, i) => member(i + 1));
+    const c = tokyoCosts({ ...base, members, cityCosts: [cost({ lowMinor: rate, midMinor: rate, highMinor: rate }), ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
+    return c.lodgingPerPersonPerNight.price.amountMinor;
+  };
+
+  it("a solo traveler pays the full room, two split it, three take two rooms, four take two rooms", () => {
+    expect(perPerson(1)).toBe(12000);
+    expect(perPerson(2)).toBe(6000);
+    expect(perPerson(3)).toBe(8000);
+    expect(perPerson(4)).toBe(6000);
+  });
+
+  it("scales the range with the same rule and leaves daily spend per person", () => {
+    const members = [member(1), member(2), member(3)];
+    const c = tokyoCosts({ ...snapshot(), members, cityCosts: [cost(), ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] });
+    expect(c.lodgingRange).toEqual({ low: { amountMinor: 5333, currency: "USD" }, high: { amountMinor: 12000, currency: "USD" } });
+    expect(c.dailySpendPerPerson.price.amountMinor).toBe(3000);
+  });
+
+  it("leaves manual lodging entries as they are", () => {
+    const manual = cost({ source: "manual", provider: null, scope: "mine", createdBy: alice, lowMinor: 5000, midMinor: 5000, highMinor: 5000, expiresAt: null });
+    const members = [member(1), member(2), member(3)];
+    const c = tokyoCosts({ ...snapshot(), members, cityCosts: [manual, ...fullCosts([seoul]), ...fullCosts([tokyo]).filter((r) => r.category === "daily_spend")] }, alice);
+    expect(c.lodgingPerPersonPerNight.price.amountMinor).toBe(5000);
+  });
+});
+
 describe("stored city costs (seam 2)", () => {
   it("feeds the mid tier to the engine and carries low and high as ranges", () => {
     const c = tokyoCosts(snapshot());
@@ -339,10 +371,10 @@ describe("stored city costs (seam 2)", () => {
 
   it("prefers live over estimate over synthetic, and the newest within a source", () => {
     const rows = [
-      cost({ source: "synthetic", midMinor: 1, lowMinor: 1, highMinor: 1 }),
-      cost({ source: "estimate", midMinor: 2, lowMinor: 2, highMinor: 2 }),
-      cost({ source: "live", midMinor: 3, lowMinor: 3, highMinor: 3, fetchedAt: "2026-11-01T00:00:00Z" }),
-      cost({ source: "live", midMinor: 4, lowMinor: 4, highMinor: 4, fetchedAt: "2026-11-08T00:00:00Z" }),
+      cost({ source: "synthetic", midMinor: 2, lowMinor: 2, highMinor: 2 }),
+      cost({ source: "estimate", midMinor: 4, lowMinor: 4, highMinor: 4 }),
+      cost({ source: "live", midMinor: 6, lowMinor: 6, highMinor: 6, fetchedAt: "2026-11-01T00:00:00Z" }),
+      cost({ source: "live", midMinor: 8, lowMinor: 8, highMinor: 8, fetchedAt: "2026-11-08T00:00:00Z" }),
     ];
     expect(tokyoCosts(withTokyo(rows)).lodgingPerPersonPerNight.price.amountMinor).toBe(4);
     expect(tokyoCosts(withTokyo(rows.slice(0, 2))).lodgingPerPersonPerNight.source).toBe("estimate");

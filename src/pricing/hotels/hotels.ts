@@ -6,10 +6,10 @@ import { minorUnitDigits, money } from "@/domain/money/money";
 import type { Money } from "@/domain/money/money";
 import type { SearchParams } from "../serpapi/client";
 
+/** The room the search prices: two adults in one room. The engine turns the room rate into a per-person share for the group. */
 export const HOTEL_ADULTS = 2;
 /** Fewer nightly rates than this marks the city's lodging as thin. */
 export const THIN_BELOW = 5;
-const ROOM_SHARE = 2;
 
 export interface HotelQuery {
   cityId: string;
@@ -30,8 +30,8 @@ export type HotelResult =
   | {
       ok: true;
       cityId: string;
-      /** Per person per night: nightly room rate divided by two. */
-      perPersonPerNight: HotelTiers;
+      /** Nightly rate of one room (two adults) at the 25th, 50th and 75th percentile. The engine splits it by group size. */
+      roomPerNight: HotelTiers;
       rateCount: number;
       thin: boolean;
       checkIn: string;
@@ -106,12 +106,12 @@ export async function priceCityHotels(
   rates.sort((a, b) => a - b);
 
   const digits = 10 ** minorUnitDigits(q.currency);
-  const perPerson = (p: number) => money(Math.round((percentile(rates, p) * digits) / ROOM_SHARE), q.currency);
+  const room = (p: number) => money(Math.round(percentile(rates, p) * digits), q.currency);
   const url = parsed.data.search_metadata?.google_hotels_url;
   return {
     ok: true,
     cityId: q.cityId,
-    perPersonPerNight: { budget: perPerson(0.25), mid: perPerson(0.5), comfort: perPerson(0.75) },
+    roomPerNight: { budget: room(0.25), mid: room(0.5), comfort: room(0.75) },
     rateCount: rates.length,
     thin: rates.length < THIN_BELOW,
     checkIn: q.checkIn,

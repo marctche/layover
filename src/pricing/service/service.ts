@@ -16,9 +16,10 @@ import { mapLimit, PROVIDER_CONCURRENCY, serialQueue } from "../concurrency";
 import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
 import { cacheKey, type SearchCache } from "../serpapi/cache";
+import { representativeStay } from "./stay";
 import { SerpApiTimeoutError, SerpApiUnbilledError, type SearchParams } from "../serpapi/client";
 import { isTimeoutReason, KEY_REJECTED } from "../daily-spend/claude";
-import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress, StayDates } from "./types";
+import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress } from "./types";
 
 export const FLIGHTS_PROVIDER = "serpapi_google_flights";
 export const HOTELS_PROVIDER = "serpapi_google_hotels";
@@ -27,6 +28,8 @@ export const DAILY_SPEND_PROVIDER = "claude_web_search";
 export const QUOTE_TTL_MS = 36 * 3600 * 1000;
 /** A cached SerpApi response is reused for this long. */
 export const PROVIDER_CACHE_MS = 24 * 3600 * 1000;
+/** A cached hotel response is reused for this long, on every kind of run: hotel prices move slowly. */
+export const HOTEL_CACHE_MS = 7 * 24 * 3600 * 1000;
 /** A saved provider error body is kept this long for diagnosis. */
 export const PROVIDER_FAILURE_MS = 24 * 3600 * 1000;
 /** A failed provider call is retried once after this wait. */
@@ -130,32 +133,54 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
     enqueue(() => store.updatePricingRun(run.id, { searchesUsed: used, progress: structuredClone(progress), ...extra }));
   const readCache = readsProviderCache(req.reason);
 
+  // Pending cities show at once, so a progress poll sees them before any part has answered.
+  await save();
   try {
-    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readCache, noteCap);
-    await save();
-    const stays = await deps.mostWantedStays(req.tripId).catch(() => null);
-    // Each city's lodging and daily spend are independent of every other part, so they run side by side.
-    const parts = trip.planner.cities.flatMap((city) => {
-      const state = progress.cities[city.id] as CityProgress;
-      return [
-        async () => {
-          state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, budget, now, readCache);
-          await save();
-        },
-        async () => {
-          state.dailySpend = await priceDailySpend(deps, trip, city.id, state, budget, now);
-          await save();
-        },
-      ];
-    });
+    // Flights, every city's hotels and every city's daily spend start together: none needs another's result.
+    // Hotels and daily spend take their calls from the caps first (one each per city, less what the cache holds);
+    // flights get the rest, held for the whole flights run so the caps stay exact while the parts overlap.
+    // A failed hotel or daily-spend call may retry once, so one more call per city is held back for retries.
+    const others = await countUncachedCalls(deps, trip, now);
+    const retryRoom = others > 0 ? trip.planner.cities.length : 0;
+    const flightsMax = Math.max(0, remaining() - others - retryRoom);
+    reserved += flightsMax;
+    let settled = false;
+    const settleFlights = (paid: number) => {
+      if (settled) return;
+      settled = true;
+      reserved -= flightsMax;
+      used += paid;
+    };
+    const flights = async () => {
+      try {
+        await priceFlights(deps, trip, progress, flightsMax, settleFlights, now, readCache, noteCap);
+      } finally {
+        settleFlights(0);
+      }
+      await save();
+    };
+    // Daily spend is the slowest part (a Claude request with web search), so its parts are queued first.
+    const parts = [
+      ...trip.planner.cities.map((city) => async () => {
+        const state = progress.cities[city.id] as CityProgress;
+        state.dailySpend = await priceDailySpend(deps, trip, city.id, state, budget, now);
+        await save();
+      }),
+      ...trip.planner.cities.map((city) => async () => {
+        const state = progress.cities[city.id] as CityProgress;
+        state.lodging = await priceLodging(deps, trip, city.id, state, budget, now);
+        await save();
+      }),
+    ];
     let failure: { error: unknown } | null = null;
-    await mapLimit(parts, PROVIDER_CONCURRENCY, async (part) => {
+    const guarded = async (part: () => Promise<void>) => {
       try {
         await part();
       } catch (error) {
         failure ??= { error };
       }
-    });
+    };
+    await Promise.all([guarded(flights), mapLimit(parts, PROVIDER_CONCURRENCY, guarded)]);
     if (failure) throw (failure as { error: unknown }).error;
   } catch (err) {
     const error = (err instanceof Error ? err.message : "unexpected error").slice(0, 500);
@@ -171,12 +196,28 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
   return { runId: run.id, status, searchesUsed: used, progress };
 }
 
+/** Paid calls hotels and daily spend still need: one per city and part, less what their caches already hold. */
+async function countUncachedCalls(deps: PricingDeps, trip: PricingTrip, now: () => Date): Promise<number> {
+  const counts = await Promise.all(
+    trip.planner.cities.map(async (city) => {
+      const place = trip.places[city.id];
+      if (!place) return 0;
+      const stay = representativeStay(trip.planner, city.id);
+      const params = buildHotelParams({ cityId: city.id, query: `Hotels in ${place.label}`, checkIn: stay.checkIn, checkOut: stay.checkOut, currency: trip.currency });
+      const [hotel, daily] = await Promise.all([deps.store.getProviderResponse(cacheKey(params), now()), deps.store.getDailySpend(place.key, Number(trip.planner.startDate.slice(0, 4)))]);
+      return (hotel ? 0 : 1) + (daily ? 0 : 1);
+    }),
+  );
+  return counts.reduce((a, b) => a + b, 0);
+}
+
 async function priceFlights(
   deps: PricingDeps,
   trip: PricingTrip,
   progress: RunProgress,
-  remaining: () => number,
-  spend: (n: number) => void,
+  maxSearches: number,
+  /** Called once with the paid calls the run made; the caller turns the held allowance into spent calls. */
+  settle: (paid: number) => void,
   now: () => Date,
   readCache: boolean,
   noteCap: () => void,
@@ -197,8 +238,8 @@ async function priceFlights(
     },
   };
   try {
-    const result = await runPlan(plan.searches, { input: trip.planner, maxSearches: remaining(), search: deps.search, cache, currency: trip.currency, onProviderError: (params, entry) => recordProviderFailure(deps, params, entry) });
-    spend(result.paidCalls);
+    const result = await runPlan(plan.searches, { input: trip.planner, maxSearches, search: deps.search, cache, currency: trip.currency, onProviderError: (params, entry) => recordProviderFailure(deps, params, entry) });
+    settle(result.paidCalls);
     await deps.store.insertLiveQuotes(trip.tripId, result.usable.map((p) => toLiveQuote(p, trip.planner.home.id, trip.currency)));
     progress.flights.priced = result.usable.length;
     progress.flights.notRun = result.notRun.length;
@@ -216,22 +257,18 @@ async function priceLodging(
   deps: PricingDeps,
   trip: PricingTrip,
   cityId: string,
-  stay: StayDates | null,
   state: CityProgress,
   budget: Budget,
   now: () => Date,
-  readCache: boolean,
 ): Promise<PartState> {
-  if (!stay) {
-    state.notes.push("no route gave stay dates for this city");
-    return "missing";
-  }
   const place = trip.places[cityId];
   if (!place) return "missing";
+  const stay = representativeStay(trip.planner, cityId);
   const query = { cityId, query: `Hotels in ${place.label}`, checkIn: stay.checkIn, checkOut: stay.checkOut, currency: trip.currency };
   const params: SearchParams = buildHotelParams(query);
   const key = cacheKey(params);
-  const hit = readCache ? await deps.store.getProviderResponse(key, now()) : null;
+  // Hotel prices move slowly, so any run (a refresh too) reuses a saved answer.
+  const hit = await deps.store.getProviderResponse(key, now());
   // Calls this part holds under the caps and has not yet made; given back when the part ends.
   let held = 0;
   if (!hit) {
@@ -281,9 +318,9 @@ async function priceLodging(
     if (!hit && fetched) {
       // Only a usable answer is cached, so a provider error is retried next time.
       const entry = fetched as { text: string; fetchedAt: string };
-      await deps.store.putProviderResponse(key, entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
+      await deps.store.putProviderResponse(key, entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + HOTEL_CACHE_MS));
     }
-    const t = result.perPersonPerNight;
+    const t = result.roomPerNight;
     const row: NewPricedCityCost = {
       destinationId: cityId,
       category: "lodging",
@@ -297,7 +334,7 @@ async function priceLodging(
       pricedCheckOut: result.checkOut,
       fxRate: null,
       fxDate: null,
-      expiresAt: plus(result.fetchedAt, QUOTE_TTL_MS),
+      expiresAt: plus(result.fetchedAt, HOTEL_CACHE_MS),
       sourceUrl: result.url ?? null,
       fetchedAt: result.fetchedAt,
     };
