@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { loadPageExtras } from "./page-extras";
+import type { InviteCard } from "./invite-card";
 
 // The v11 mockup files are the pages. This module serves one template as text/html: it points
 // relative asset URLs at /v11/, points the mockup's inter-page links at the real routes, and
@@ -94,8 +95,8 @@ export function swapInLiveLab(html: string): string {
 }
 
 /** The Invite button in the nav: only for a viewer the server lets invite. The route enforces it again. */
-export function inviteMarkup(canInvite: boolean): { data: string; script: string } {
-  return canInvite ? { data: "window.LAYOVER_INVITE=true;", script: `<script src="/v11/invite-nav.js"></script>\n` } : { data: "", script: "" };
+export function inviteMarkup(card: InviteCard | null): { data: string; script: string } {
+  return card ? { data: `window.LAYOVER_INVITE=${scriptJson(card)};`, script: `<script src="/v11/invite-nav.js"></script>\n` } : { data: "", script: "" };
 }
 
 export async function renderPage(name: PageName, opts: RenderOptions): Promise<Response> {
@@ -108,7 +109,7 @@ export async function renderPage(name: PageName, opts: RenderOptions): Promise<R
   const tripId = /^\/trips\/([^/#?]+)$/.exec(opts.urls.trip)?.[1];
   const extras = tripId && name !== "pricing" && name !== "setup" ? await loadPageExtras(decodeURIComponent(tripId)) : null;
   const more = extras ? `window.LAYOVER_ALERTS=${scriptJson(extras.alerts)};window.LAYOVER_PRICING=${scriptJson(extras.panel)};` : "";
-  const invite = inviteMarkup(extras?.canInvite === true);
+  const invite = inviteMarkup(extras?.invite ?? null);
   const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};${more}${invite.data}</script>\n`;
   const at = html.search(/<script src=/);
   html = at < 0 ? html.replace("</body>", `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);

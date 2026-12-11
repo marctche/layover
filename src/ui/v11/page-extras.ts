@@ -4,10 +4,12 @@ import { describeRunGaps, parseRunGaps } from "@/server/pricing-gaps";
 import { countsAgainstLimit, refreshPanel, type RefreshPanel } from "@/server/pricing-refresh";
 import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
+import { getTripWorkspaceView } from "@/server";
+import { buildInviteCard, type InviteCard } from "./invite-card";
 
 export interface PageExtras {
-  /** True for the coordinator, the only role the invite service allows to create invites. */
-  canInvite: boolean;
+  /** The invite postcard, for the coordinator only (the one role the invite service lets create invites). Null for everyone else. */
+  invite: InviteCard | null;
   alerts: BellEntry[];
   panel: RefreshPanel & {
     /** What the last pricing run left unpriced and nothing has filled since, in plain words. Empty when all is priced. */
@@ -48,8 +50,9 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
           lodging: gaps.lodgingMissing.filter((id) => !has(id, "lodging")),
         })
       : [];
+    const invite = role === "coordinator" ? await getTripWorkspaceView(trips, { tripId }).then(buildInviteCard, () => null) : null;
     return {
-      canInvite: role === "coordinator",
+      invite,
       alerts: groupAlertsForBell(alerts.filter((a) => a.tripId === tripId)),
       panel: { ...refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }), problems },
     };
