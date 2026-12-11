@@ -152,7 +152,7 @@
     }
     return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + c.name + '</span></a>';
   }
-  function rankHref() { return (g.LAYOVER_URLS && g.LAYOVER_URLS.rank) || 'rank.html'; }
+  function rankHref() { return (window.LAYOVER_URLS && window.LAYOVER_URLS.rank) || 'rank.html'; }
 
   /* ---------- hero: crew, next step, meters ---------- */
   $('#crew-mini').innerHTML = T.people.map(function (p) {
