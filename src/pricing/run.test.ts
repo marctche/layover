@@ -12,7 +12,7 @@ import { renderReport } from "./report";
 import { runPlan } from "./run";
 import { fakeResponse, fakeSearch, memoryCache } from "./run.fixtures";
 import { diskCache, cacheKey } from "./serpapi/cache";
-import { SerpApiError, SerpApiTimeoutError, buildSearchParams, searchOnce } from "./serpapi/client";
+import { SerpApiError, SerpApiTimeoutError, SerpApiUnbilledError, buildSearchParams, searchOnce } from "./serpapi/client";
 
 function planOf(input: PlannerInput) {
   const plan = planSearches(input);
@@ -41,6 +41,34 @@ function slowSearch() {
   };
   return { search, calls: inner.calls, peak: () => peak };
 }
+
+describe("calls that are not billed", () => {
+  it("hands the reserved call back, so a refused key never uses up the cap", async () => {
+    const calls: number[] = [];
+    const r = await run(europe.searches, {
+      maxSearches: 2,
+      search: async () => {
+        calls.push(1);
+        throw new SerpApiUnbilledError("HTTP 401");
+      },
+    });
+    expect(r.paidCalls).toBe(0);
+    expect(r.notRun).toHaveLength(0);
+    expect(calls.length).toBeGreaterThan(2);
+    expect(r.missing.length).toBeGreaterThan(2);
+  });
+
+  it("still counts a timeout and a plain provider error", async () => {
+    let n = 0;
+    const r = await run(europe.searches, {
+      maxSearches: 100,
+      search: async () => {
+        throw n++ % 2 ? new SerpApiTimeoutError(10_000) : new SerpApiError("HTTP 502");
+      },
+    });
+    expect(r.paidCalls).toBe(n);
+  });
+});
 
 describe("concurrency", () => {
   it("runs independent searches side by side, four at a time at most", async () => {
@@ -385,8 +413,8 @@ describe("the API key", () => {
       expect(m).not.toContain("serpapi.com");
       expect(m).not.toContain("api_key");
     }
-    const bodyWithKey = JSON.stringify({ error: `Invalid API key: ${KEY}` });
-    const text = await searchOnce({}, { apiKey: KEY, fetch: async () => ({ ok: false, status: 401, text: async () => bodyWithKey }) });
+    const bodyWithKey = JSON.stringify({ error: `Bad request, echoing ${KEY}` });
+    const text = await searchOnce({}, { apiKey: KEY, fetch: async () => ({ ok: false, status: 400, text: async () => bodyWithKey }) });
     expect(text).not.toContain(KEY);
   });
 });

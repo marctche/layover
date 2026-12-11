@@ -16,7 +16,7 @@ import { mapLimit, PROVIDER_CONCURRENCY, serialQueue } from "../concurrency";
 import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
 import { cacheKey, type SearchCache } from "../serpapi/cache";
-import { SerpApiTimeoutError, type SearchParams } from "../serpapi/client";
+import { SerpApiTimeoutError, SerpApiUnbilledError, type SearchParams } from "../serpapi/client";
 import { isTimeoutReason, KEY_REJECTED } from "../daily-spend/claude";
 import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress, StayDates } from "./types";
 
@@ -72,6 +72,8 @@ interface Budget {
   spend(): void;
   /** Gives back promised calls that were not made. */
   release(n: number): void;
+  /** A call that was counted turned out not to be billed. */
+  refund(): void;
 }
 
 const readsProviderCache = (reason: RunReason) => reason === "trip_created";
@@ -102,6 +104,9 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
     },
     release: (n) => {
       reserved -= n;
+    },
+    refund: () => {
+      used--;
     },
   };
 
@@ -240,6 +245,8 @@ async function priceLodging(
             fetched = await deps.search(p);
           } catch (err) {
             if (err instanceof SerpApiTimeoutError) timedOut = err.message;
+            // Never reached SerpApi, or refused for auth: not billed, so it does not count.
+            if (err instanceof SerpApiUnbilledError) budget.refund();
             const m = /HTTP (401|403)\b/.exec(err instanceof Error ? err.message : "");
             if (m) rejectedStatus = Number(m[1]);
             throw err;
@@ -321,7 +328,9 @@ async function priceDailySpend(
       const ask = async () => {
         const r = await deps.dailySpend.estimate({ city: place.label, year });
         // A request answered from the provider's own cache cost nothing, so its held call stays held and is given back.
-        if (r.status !== "ok" || !r.cached) {
+        // A missing or refused key was never billed either.
+        const unbilled = r.status === "missing" && r.reason.startsWith(KEY_REJECTED);
+        if (!unbilled && (r.status !== "ok" || !r.cached)) {
           budget.spend();
           held--;
         }

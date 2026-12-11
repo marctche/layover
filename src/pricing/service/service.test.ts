@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { europeDryRun } from "@/domain/planner/catalog";
 import { money } from "@/domain/money/money";
 import type { CityCostRow, DailySpendRow, NewLiveQuote, NewPricedCityCost, PricingRunPatch, PricingRunRow } from "@/server/pricing-store";
-import type { DailySpendProvider, DailySpendResult } from "../daily-spend/claude";
+import { KEY_REJECTED, type DailySpendProvider, type DailySpendResult } from "../daily-spend/claude";
 import type { FxProvider } from "../fx/ecb";
 import { fakeSearch } from "../run.fixtures";
 import { cacheKey } from "../serpapi/cache";
-import { SerpApiTimeoutError } from "../serpapi/client";
+import { SerpApiTimeoutError, SerpApiUnbilledError } from "../serpapi/client";
 import type { SearchParams } from "../serpapi/client";
 import { buildHotelParams } from "../hotels/hotels";
 import { priceTrip } from "./service";
@@ -439,6 +439,51 @@ describe("timeouts", () => {
     expect(asked.filter((c) => c.startsWith("Rome"))).toHaveLength(1);
     expect(progressOf(out).cities.rome?.notes).toContain("daily spend: timed out after 60 s");
     expect(out.searchesUsed).toBe(h.calls.length + asked.length);
+  });
+});
+
+describe("calls that are not billed", () => {
+  it("does not count a search that never reached SerpApi or was refused for auth, and the cap stays free", async () => {
+    const h = harness({ caps: { perTrip: 8 } });
+    h.deps.search = async (params) => {
+      h.calls.push(params);
+      throw new SerpApiUnbilledError(params.engine === "google_hotels" ? "HTTP 401" : "SERPAPI_API_KEY is not set");
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(h.calls.filter((c) => c.engine === "google_flights").length).toBeGreaterThan(8);
+    expect(out.searchesUsed).toBe(h.spend.asked.length);
+    // Nothing was stopped by the cap: every flight search was tried and found missing.
+    expect(progressOf(out).flights.notRun).toBe(0);
+    expect(progressOf(out).cities.rome?.lodging).toBe("missing");
+  });
+
+  it("still counts a timeout and a no-results answer", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    h.deps.search = async (params) => {
+      if (params.engine === "google_hotels" && params.q === "Hotels in Rome, Italy") {
+        h.calls.push(params);
+        throw new SerpApiTimeoutError(10_000);
+      }
+      return real(params);
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+  });
+
+  it("does not count a Claude request refused for its key", async () => {
+    const asked: string[] = [];
+    const provider: DailySpendProvider = {
+      async estimate({ city }) {
+        asked.push(city);
+        return { status: "missing", reason: `${KEY_REJECTED} (status 401)` };
+      },
+    };
+    const h = harness({ dailySpend: { asked, provider } });
+    const out = await priceTrip(h.deps, request);
+    expect(asked).toHaveLength(3);
+    expect(out.searchesUsed).toBe(h.calls.length);
+    expect(progressOf(out).cities.rome?.dailySpend).toBe("missing");
   });
 });
 
