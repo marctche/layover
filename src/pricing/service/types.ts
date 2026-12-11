@@ -1,6 +1,7 @@
 // Contracts of the trip-pricing service. Providers and the trip loader are injected, so the
 // service runs against fakes in tests and against SerpApi, Claude and the ECB in production.
 import type { DailySpendProvider } from "../daily-spend/claude";
+import type { LodgingProvider } from "../lodging/claude";
 import type { FxProvider } from "../fx/ecb";
 import type { SearchParams } from "../serpapi/client";
 import type { PlannerInput } from "@/domain/planner/types";
@@ -15,11 +16,6 @@ export interface PricingTrip {
   planner: PlannerInput;
   /** Per city id: the text to search for and the key the shared daily-spend cache uses. */
   places: Record<string, { label: string; key: string }>;
-}
-
-export interface StayDates {
-  checkIn: string;
-  checkOut: string;
 }
 
 export interface Caps {
@@ -47,9 +43,10 @@ export interface PricingDeps {
   store: RunStore;
   /** Null when the trip is gone or cannot be planned. */
   loadTrip(tripId: string): Promise<PricingTrip | null>;
-  /** One paid SerpApi call (flights and hotels share it). */
+  /** One paid SerpApi call (flights only; lodging comes from Claude). */
   search(params: SearchParams): Promise<{ text: string; fetchedAt: string }>;
   dailySpend: DailySpendProvider;
+  lodging: LodgingProvider;
   fx: FxProvider;
   caps: Caps;
   now?: () => Date;
@@ -62,8 +59,8 @@ export type PartState = "priced" | "missing" | "not_run";
 export interface CityProgress {
   lodging: PartState | "pending";
   dailySpend: PartState | "pending";
-  /** Fewer than five nightly rates came back, so the tiers are thin. */
-  lodgingThin?: boolean;
+  /** What each lodging tier assumes, from the Claude estimate. */
+  lodgingBasis?: { low: string; typical: string; high: string };
   /** Why a part is missing or not run. */
   notes: string[];
 }

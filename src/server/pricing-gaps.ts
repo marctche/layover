@@ -70,7 +70,7 @@ export function parseRunGaps(run: Pick<PricingRunRow, "status" | "progress"> | n
     flightsTimedOut: (p.missing ?? []).filter((m) => m.kind === "flights" && (m.detail ?? "").startsWith(TIMED_OUT)).length,
     notRunCities: cities.filter(([, c]) => c.lodging === "not_run" || c.dailySpend === "not_run").length,
     dailySpendTimedOut: cities.filter(([, c]) => c.dailySpend === "missing" && (c.notes ?? []).some((n) => n.startsWith(`daily spend: ${TIMED_OUT}`))).map(([id]) => id),
-    lodgingTimedOut: cities.filter(([, c]) => c.lodging === "missing" && (c.notes ?? []).some((n) => n.startsWith(`hotels: ${TIMED_OUT}`))).map(([id]) => id),
+    lodgingTimedOut: cities.filter(([, c]) => c.lodging === "missing" && (c.notes ?? []).some((n) => n.startsWith(`lodging: ${TIMED_OUT}`))).map(([id]) => id),
     capReached: p.capReached === "daily" || p.capReached === "trip" ? p.capReached : null,
     flightGaps: (p.missing ?? []).filter((m) => m.kind === "flights").map((m) => parseFlightGap(m.id ?? "", m.reason ?? "")),
   };
