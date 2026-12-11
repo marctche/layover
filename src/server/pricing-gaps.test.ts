@@ -54,8 +54,8 @@ describe("parseRunGaps", () => {
       progress: {
         capReached: "trip",
         cities: {
-          a: { lodging: "missing", dailySpend: "priced", notes: ["hotels: timed out after 10 s"] },
-          b: { lodging: "missing", dailySpend: "missing", notes: ["hotels: no_results", "daily spend: timed out after 60 s"] },
+          a: { lodging: "missing", dailySpend: "priced", notes: ["lodging: timed out after 10 s"] },
+          b: { lodging: "missing", dailySpend: "missing", notes: ["lodging: no_results", "daily spend: timed out after 60 s"] },
           c: { lodging: "not_run", dailySpend: "not_run", notes: [] },
         },
         flights: { priced: 5, missing: 3, notRun: 4 },

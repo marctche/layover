@@ -7,12 +7,10 @@ import type { CityCostRow, DailySpendRow, NewLiveQuote, NewPricedCityCost, Prici
 import { KEY_REJECTED, type DailySpendProvider, type DailySpendResult } from "../daily-spend/claude";
 import type { FxProvider } from "../fx/ecb";
 import { fakeSearch } from "../run.fixtures";
-import { cacheKey } from "../serpapi/cache";
 import { SerpApiTimeoutError, SerpApiUnbilledError } from "../serpapi/client";
 import type { SearchParams } from "../serpapi/client";
-import { buildHotelParams } from "../hotels/hotels";
-import { HOTEL_CACHE_MS, priceTrip } from "./service";
-import { representativeStay } from "./stay";
+import { LODGING_CACHE_MS, LODGING_PROVIDER, type LodgingProvider, type LodgingResult } from "../lodging/claude";
+import { priceTrip } from "./service";
 import type { PricingDeps, PricingTrip, RunProgress, RunStore } from "./types";
 
 const NOW = new Date("2026-12-11T10:00:00.000Z");
@@ -28,14 +26,21 @@ const trip: PricingTrip = {
   },
 };
 const CITIES = Object.keys(trip.places);
-/** Nightly room rates per city; the hotels fake answers a Google Hotels search with them. */
-const RATES = [80, 100, 120, 140, 160, 180, 200, 220, 240];
-function hotelsBody(params: SearchParams, rates: number[]) {
-  return {
-    search_metadata: { google_hotels_url: `https://www.google.com/travel/hotels/${encodeURIComponent(params.q ?? "")}` },
-    search_parameters: { currency: params.currency },
-    properties: rates.map((r) => ({ rate_per_night: { extracted_lowest: r } })),
+/** Always answers with the same room-rate estimate in USD, counts requests. */
+function fakeLodging(result?: (city: string) => LodgingResult | undefined) {
+  const asked: string[] = [];
+  const provider: LodgingProvider = {
+    async estimate({ city }) {
+      asked.push(city);
+      return (
+        result?.(city) ?? {
+          status: "ok",
+          estimate: { lowUsd: 80, typicalUsd: 160, highUsd: 240, basis: { low: "hostel private room", typical: "3-star hotel", high: "4-star hotel" }, model: "fake-model", fetchedAt: NOW.toISOString() },
+        }
+      );
+    },
   };
+  return { asked, provider };
 }
 
 function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: DailySpendRow[] } = {}) {
@@ -118,13 +123,13 @@ interface Harness {
   mem: ReturnType<typeof memoryStore>;
   calls: SearchParams[];
   spend: ReturnType<typeof fakeDailySpend>;
+  lodging: ReturnType<typeof fakeLodging>;
 }
 const sleeps: number[] = [];
 function harness(opts: {
-  rates?: number[] | ((params: SearchParams) => number[]);
   caps?: Partial<PricingDeps["caps"]>;
   store?: Parameters<typeof memoryStore>[0];
-  failHotels?: boolean;
+  lodging?: ReturnType<typeof fakeLodging>;
   dailySpend?: ReturnType<typeof fakeDailySpend>;
   failFlights?: boolean;
   mem?: ReturnType<typeof memoryStore>;
@@ -133,26 +138,23 @@ function harness(opts: {
   const flights = fakeSearch();
   const calls: SearchParams[] = [];
   const spend = opts.dailySpend ?? fakeDailySpend();
+  const lodging = opts.lodging ?? fakeLodging();
   const deps: PricingDeps = {
     store: mem.store,
     loadTrip: async () => trip,
     search: async (params) => {
       calls.push(params);
-      if (params.engine === "google_hotels") {
-        if (opts.failHotels) throw new Error("boom");
-        const rates = typeof opts.rates === "function" ? opts.rates(params) : (opts.rates ?? RATES);
-        return { text: JSON.stringify(hotelsBody(params, rates)), fetchedAt: NOW.toISOString() };
-      }
       if (opts.failFlights) throw new Error("boom");
       return flights.search(params).then((r) => ({ ...r, fetchedAt: NOW.toISOString() }));
     },
     dailySpend: spend.provider,
+    lodging: lodging.provider,
     fx,
     caps: { perTrip: 100, globalDaily: 1000, ...opts.caps },
     now: () => NOW,
     sleep: async (ms) => void sleeps.push(ms),
   };
-  return { deps, mem, calls, spend };
+  return { deps, mem, calls, spend, lodging };
 }
 const request = { tripId: "t1", reason: "trip_created" as const, requestedBy: "u1" };
 const progressOf = (out: { progress: RunProgress }) => out.progress;
@@ -178,60 +180,102 @@ describe("flights", () => {
   });
 });
 
-describe("hotels", () => {
-  it("prices each city for a representative stay, tiers from price percentiles, stored as the room rate", async () => {
+describe("lodging", () => {
+  it("asks Claude once per city, makes no hotel search, and stores the room rate as an estimate in the trip currency", async () => {
     const h = harness();
     await priceTrip(h.deps, request);
-    const hotelCalls = h.calls.filter((c) => c.engine === "google_hotels");
-    const want = CITIES.map((c) => representativeStay(trip.planner, c));
-    expect(hotelCalls.map((c) => [c.check_in_date, c.check_out_date])).toEqual(want.map((w) => [w.checkIn, w.checkOut]));
-    const rome = representativeStay(trip.planner, "rome");
+    expect(h.calls.filter((c) => c.engine !== "google_flights")).toHaveLength(0);
+    expect([...h.lodging.asked].sort()).toEqual(["Barcelona, Spain", "Paris, France", "Rome, Italy"]);
     const row = h.mem.cityCosts.find((r) => r.destinationId === "rome" && r.category === "lodging");
-    // Rates 80..240 step 20, nine of them: p25 = 120, p50 = 160, p75 = 200 for one room. The engine splits it by group size.
-    expect(row).toMatchObject({ lowMinor: 12000, midMinor: 16000, highMinor: 20000, currency: "CAD", source: "live", provider: "serpapi_google_hotels", pricedCheckIn: rome.checkIn, pricedCheckOut: rome.checkOut });
-    expect(row?.sourceUrl).toMatch(/^https:\/\/www\.google\.com\/travel\/hotels\//);
-    // Valid as long as the hotel cache holds the answer.
-    expect(Date.parse(row!.expiresAt as string) - NOW.getTime()).toBe(HOTEL_CACHE_MS);
+    // 1 USD = 1.5 CAD: 80, 160 and 240 USD for one room.
+    expect(row).toMatchObject({ lowMinor: 12000, midMinor: 24000, highMinor: 36000, currency: "CAD", source: "estimate", provider: LODGING_PROVIDER, pricedCheckIn: null, pricedCheckOut: null, fxRate: 1.5, expiresAt: null });
+    expect(LODGING_PROVIDER).toBe("claude_lodging_estimate");
   });
 
-  it("does not depend on routes: hotel dates are the same when flights fail", async () => {
-    const ok = harness();
-    await priceTrip(ok.deps, request);
-    const bad = harness({ failFlights: true });
-    const out = await priceTrip(bad.deps, request);
-    const dates = (h: Harness) => h.calls.filter((c) => c.engine === "google_hotels").map((c) => [c.q, c.check_in_date, c.check_out_date]);
-    expect(dates(bad)).toEqual(dates(ok));
+  it("keeps the tier basis in the run progress", async () => {
+    const out = await priceTrip(harness().deps, request);
+    expect(progressOf(out).cities.rome?.lodgingBasis).toEqual({ low: "hostel private room", typical: "3-star hotel", high: "4-star hotel" });
+  });
+
+  it("does not depend on flights: lodging is priced when flights fail", async () => {
+    const out = await priceTrip(harness({ failFlights: true }).deps, request);
     for (const c of CITIES) expect(progressOf(out).cities[c]?.lodging).toBe("priced");
   });
 
-  it("marks a city thin when fewer than five rates come back, and still stores it", async () => {
-    const h = harness({ rates: [100, 120, 140] });
+  it("does not count lodging requests toward the search caps", async () => {
+    const h = harness();
     const out = await priceTrip(h.deps, request);
-    expect(progressOf(out).cities.rome).toMatchObject({ lodging: "priced", lodgingThin: true });
-    expect(h.mem.cityCosts.some((r) => r.category === "lodging")).toBe(true);
+    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+  });
+
+  it("reuses the saved estimate on every run, a refresh too, until the long cache runs out", async () => {
+    const mem = memoryStore();
+    await priceTrip(harness({ mem }).deps, request);
+    const again = harness({ mem });
+    await priceTrip(again.deps, { ...request, reason: "manual_refresh" });
+    expect(again.lodging.asked).toHaveLength(0);
+    const later = harness({ mem });
+    later.deps.now = () => new Date(NOW.getTime() + LODGING_CACHE_MS + 1000);
+    await priceTrip(later.deps, { ...request, reason: "manual_refresh" });
+    expect(later.lodging.asked).toHaveLength(CITIES.length);
+  });
+
+  it("marks lodging missing, never zero, when Claude fails twice, and still prices the rest", async () => {
+    sleeps.length = 0;
+    const lodging = fakeLodging((city) => (city === "Rome, Italy" ? { status: "missing", reason: "Claude request failed" } : undefined));
+    const h = harness({ lodging });
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome).toMatchObject({ lodging: "missing", dailySpend: "priced" });
+    expect(progressOf(out).cities.rome?.notes).toContain("lodging: Claude request failed");
+    expect(lodging.asked.filter((c) => c === "Rome, Italy")).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+    expect(progressOf(out).cities.paris?.lodging).toBe("priced");
+    expect(h.mem.cityCosts.some((r) => r.destinationId === "rome" && r.category === "lodging")).toBe(false);
+    expect(out.status).toBe("partial");
+  });
+
+  it("retries once and then prices the city", async () => {
+    sleeps.length = 0;
+    let failed = false;
+    const lodging = fakeLodging((city) => (city === "Rome, Italy" && !failed ? ((failed = true), { status: "missing", reason: "Claude request failed" }) : undefined));
+    const out = await priceTrip(harness({ lodging }).deps, request);
+    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it("does not retry a rejected key or a timeout, and says why", async () => {
+    sleeps.length = 0;
+    const rejected = fakeLodging(() => ({ status: "missing", reason: `${KEY_REJECTED} (status 403)` }));
+    const out = await priceTrip(harness({ lodging: rejected }).deps, request);
+    expect(rejected.asked).toHaveLength(CITIES.length);
+    expect(sleeps).toEqual([]);
+    expect(progressOf(out).cities.rome?.notes).toContain(`lodging: ${KEY_REJECTED} (status 403)`);
+    const slow = fakeLodging(() => ({ status: "missing", reason: "timed out after 30 s" }));
+    const out2 = await priceTrip(harness({ lodging: slow }).deps, request);
+    expect(slow.asked).toHaveLength(CITIES.length);
+    expect(progressOf(out2).cities.rome?.notes).toContain("lodging: timed out after 30 s");
+  });
+
+  it("marks lodging missing when FX is unavailable", async () => {
+    const h = harness();
+    h.deps.fx = { convert: async () => { throw new Error("no fx"); } };
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.lodging).toBe("missing");
+    expect(progressOf(out).cities.rome?.notes).toContain("lodging: currency conversion unavailable");
+    expect(h.mem.cityCosts.some((r) => r.category === "lodging")).toBe(false);
+  });
+
+  it("ignores a cached estimate that no longer validates and asks again", async () => {
+    const mem = memoryStore();
+    for (const key of ["es-barcelona", "it-rome", "fr-paris"]) mem.provider.set(`claude_lodging:v1:${key}:2026`, { text: "{\"lowUsd\":1}", fetchedAt: NOW.toISOString(), expiresAt: new Date(NOW.getTime() + 1e9) });
+    const h = harness({ mem });
+    await priceTrip(h.deps, request);
+    expect(h.lodging.asked).toHaveLength(CITIES.length);
   });
 });
 
 describe("provider error bodies", () => {
-  const errorBody = JSON.stringify({ error: "Google Hotels hasn't returned any results for this query." });
-
-  it("stores a hotels error body with its request for diagnosis, for 24 h, and never as a cache hit", async () => {
-    const h = harness();
-    const real = h.deps.search;
-    h.deps.search = async (params) => (params.engine === "google_hotels" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
-    const out = await priceTrip(h.deps, request);
-    expect(progressOf(out).cities.rome?.lodging).toBe("missing");
-    // Retried once per city (the error is a provider error), so each city saved its failure.
-    expect(h.mem.failures.length).toBeGreaterThanOrEqual(CITIES.length);
-    const f = h.mem.failures.find((x) => x.params.q === "Hotels in Rome, Italy");
-    expect(f).toBeDefined();
-    expect(f?.response).toBe(errorBody);
-    expect(f?.params.api_key).toBeUndefined();
-    expect(f?.cacheKey).toBe(cacheKey(f!.params));
-    expect(f!.expiresAt.getTime() - NOW.getTime()).toBe(24 * 3600 * 1000);
-    // Never served as a cache hit.
-    expect([...h.mem.provider.values()].some((v) => v.text === errorBody)).toBe(false);
-  });
+  const errorBody = JSON.stringify({ error: "Google Flights hasn't returned any results for this query." });
 
   it("stores a flights error body too", async () => {
     const h = harness();
@@ -248,7 +292,7 @@ describe("provider error bodies", () => {
       throw new Error("db down");
     };
     const real = h.deps.search;
-    h.deps.search = async (params) => (params.engine === "google_hotels" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
+    h.deps.search = async (params) => (params.engine === "google_flights" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
     const out = await priceTrip(h.deps, request);
     expect(out.status).not.toBe("failed");
   });
@@ -269,30 +313,20 @@ describe("provider cache by run reason", () => {
     return { later, mem };
   };
 
-  it("trip_created reads the 24 h cache and makes no flight or hotel call", async () => {
+  it("trip_created reads the 24 h cache and makes no flight call", async () => {
     const { later } = await second("trip_created");
     expect(later.calls).toHaveLength(0);
   });
 
   for (const reason of ["manual_refresh", "scheduled"] as const) {
-    it(`${reason} fetches flights fresh and reuses the 7 day hotel cache`, async () => {
+    it(`${reason} fetches flights fresh and reuses the saved lodging estimates`, async () => {
       const { later, mem } = await second(reason);
       expect(later.calls.some((c) => c.engine === "google_flights")).toBe(true);
-      expect(later.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(0);
+      expect(later.lodging.asked).toHaveLength(0);
       // Fresh flight answers replaced the old cache rows.
       expect([...mem.provider.values()].some((v) => v.fetchedAt !== NOW.toISOString())).toBe(true);
     });
   }
-
-  it("a refresh asks for hotels again once the 7 day cache has run out", async () => {
-    const mem = memoryStore();
-    await priceTrip(harness({ mem }).deps, request);
-    const later = harness({ mem });
-    const laterTime = new Date(NOW.getTime() + HOTEL_CACHE_MS + 1000);
-    later.deps.now = () => laterTime;
-    await priceTrip(later.deps, { ...request, reason: "manual_refresh" });
-    expect(later.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(CITIES.length);
-  });
 
   it("a refresh still uses the shared daily-spend cache", async () => {
     const { later } = await second("manual_refresh");
@@ -338,7 +372,7 @@ describe("concurrency", () => {
     return state;
   }
 
-  it("starts flights, hotels and daily spend together, before any of them has answered", async () => {
+  it("starts flights, lodging and daily spend together, before any of them has answered", async () => {
     const h = harness();
     const events: string[] = [];
     const real = h.deps.search;
@@ -350,6 +384,16 @@ describe("concurrency", () => {
       return r;
     };
     const realSpend = h.deps.dailySpend.estimate.bind(h.deps.dailySpend);
+    const realLodging = h.deps.lodging.estimate.bind(h.deps.lodging);
+    h.deps.lodging = {
+      async estimate(req) {
+        events.push("start:lodging");
+        await pause(3);
+        const r = await realLodging(req);
+        events.push("end");
+        return r;
+      },
+    };
     h.deps.dailySpend = {
       async estimate(req) {
         events.push("start:daily");
@@ -362,7 +406,7 @@ describe("concurrency", () => {
     await priceTrip(h.deps, request);
     const firstEnd = events.indexOf("end");
     const before = new Set(events.slice(0, firstEnd));
-    expect(before).toEqual(new Set(["start:google_flights", "start:google_hotels", "start:daily"]));
+    expect(before).toEqual(new Set(["start:google_flights", "start:lodging", "start:daily"]));
   });
 
   it("runs at most 8 flight searches at once", async () => {
@@ -434,26 +478,6 @@ describe("concurrency", () => {
 });
 
 describe("timeouts", () => {
-  it("marks a timed-out hotels call missing with a clear note, does not retry it, and counts it as spent", async () => {
-    const h = harness();
-    const real = h.deps.search;
-    h.deps.search = async (params) => {
-      if (params.engine === "google_hotels" && params.q === "Hotels in Rome, Italy") {
-        h.calls.push(params);
-        throw new SerpApiTimeoutError(10_000);
-      }
-      return real(params);
-    };
-    const out = await priceTrip(h.deps, request);
-    const rome = progressOf(out).cities.rome;
-    expect(rome?.lodging).toBe("missing");
-    expect(rome?.notes).toContain("hotels: timed out after 10 s");
-    expect(h.calls.filter((c) => c.q === "Hotels in Rome, Italy")).toHaveLength(1);
-    expect(progressOf(out).cities.paris?.lodging).toBe("priced");
-    // Every call counts, the timed-out one included.
-    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
-  });
-
   it("records a timed-out flights call as missing with the timeout detail, and counts it", async () => {
     const h = harness();
     const real = h.deps.search;
@@ -469,7 +493,7 @@ describe("timeouts", () => {
       return real(params);
     };
     const out = await priceTrip(h.deps, request);
-    expect(progressOf(out).missing.some((m) => m.kind !== "hotels" && m.detail === "timed out after 10 s")).toBe(true);
+    expect(progressOf(out).missing.some((m) => m.kind === "flights" && m.detail === "timed out after 10 s")).toBe(true);
     expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
   });
 
@@ -491,31 +515,17 @@ describe("timeouts", () => {
 
 describe("calls that are not billed", () => {
   it("does not count a search that never reached SerpApi or was refused for auth, and the cap stays free", async () => {
-    const h = harness({ caps: { perTrip: 17 } });
+    const h = harness({ caps: { perTrip: 14 } });
     h.deps.search = async (params) => {
       h.calls.push(params);
-      throw new SerpApiUnbilledError(params.engine === "google_hotels" ? "HTTP 401" : "SERPAPI_API_KEY is not set");
+      throw new SerpApiUnbilledError("SERPAPI_API_KEY is not set");
     };
     const out = await priceTrip(h.deps, request);
     expect(h.calls.filter((c) => c.engine === "google_flights").length).toBeGreaterThan(8);
     expect(out.searchesUsed).toBe(h.spend.asked.length);
     // Nothing was stopped by the cap: every flight search was tried and found missing.
     expect(progressOf(out).flights.notRun).toBe(0);
-    expect(progressOf(out).cities.rome?.lodging).toBe("missing");
-  });
-
-  it("still counts a timeout and a no-results answer", async () => {
-    const h = harness();
-    const real = h.deps.search;
-    h.deps.search = async (params) => {
-      if (params.engine === "google_hotels" && params.q === "Hotels in Rome, Italy") {
-        h.calls.push(params);
-        throw new SerpApiTimeoutError(10_000);
-      }
-      return real(params);
-    };
-    const out = await priceTrip(h.deps, request);
-    expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
   });
 
   it("does not count a Claude request refused for its key", async () => {
@@ -590,16 +600,15 @@ describe("daily spend", () => {
     h.deps.fx = { convert: async () => { throw new Error("ECB down"); } };
     const out = await priceTrip(h.deps, request);
     expect(progressOf(out).cities.rome?.dailySpend).toBe("missing");
-    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
   });
 });
 
 describe("caps", () => {
   it("stops at the per-trip cap and records what was not run", async () => {
-    const h = harness({ caps: { perTrip: 3 } });
+    const h = harness({ caps: { perTrip: 1 } });
     const out = await priceTrip(h.deps, request);
-    expect(h.calls.length + h.spend.asked.length).toBeLessThanOrEqual(3);
-    expect(out.searchesUsed).toBeLessThanOrEqual(3);
+    expect(h.calls.length + h.spend.asked.length).toBeLessThanOrEqual(1);
+    expect(out.searchesUsed).toBeLessThanOrEqual(1);
     expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
     // Cities whose lodging or daily spend could not be afforded are not-run, not missing and not zero.
     const states = CITIES.flatMap((c) => [progressOf(out).cities[c]?.lodging, progressOf(out).cities[c]?.dailySpend]);
@@ -614,7 +623,9 @@ describe("caps", () => {
     expect(h.calls).toHaveLength(0);
     expect(h.spend.asked).toHaveLength(0);
     expect(out.searchesUsed).toBe(0);
-    expect(out.status).toBe("failed");
+    // Lodging is a Claude estimate outside the search caps, so it is still priced.
+    expect(out.status).toBe("partial");
+    expect(progressOf(out).cities.rome).toMatchObject({ lodging: "priced", dailySpend: "not_run" });
     expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
   });
 
@@ -632,29 +643,28 @@ describe("caps", () => {
     expect(progressOf(out).capReached).toBeUndefined();
   });
 
-  it("holds hotel and daily-spend calls back from flights, so a tight cap still prices every city", async () => {
-    // Three cities need 6 calls (hotels and daily spend), and 3 more are held for retries.
-    const h = harness({ caps: { perTrip: 9 } });
+  it("holds daily-spend calls back from flights, so a tight cap still prices every city", async () => {
+    // Three cities need 3 daily-spend calls, and 3 more are held for retries. Lodging holds none.
+    const h = harness({ caps: { perTrip: 6 } });
     const out = await priceTrip(h.deps, request);
-    expect(h.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(3);
     expect(h.spend.asked).toHaveLength(3);
+    expect(h.lodging.asked).toHaveLength(3);
     for (const c of CITIES) expect(progressOf(out).cities[c]).toMatchObject({ lodging: "priced", dailySpend: "priced" });
-    expect(h.calls.filter((c) => c.engine === "google_flights")).toHaveLength(0);
+    expect(h.calls).toHaveLength(0);
     expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
-    expect(out.searchesUsed).toBe(6);
+    expect(out.searchesUsed).toBe(3);
     expect(progressOf(out).capReached).toBe("trip");
   });
 
-  it("gives flights the calls that hotels and daily spend do not need when their answers are cached", async () => {
+  it("lodging takes nothing from the cap: a trip with every daily spend cached gives flights the whole cap", async () => {
     const mem = memoryStore();
     await priceTrip(harness({ mem }).deps, request);
     const again = harness({ mem, caps: { perTrip: 6 } });
     const out = await priceTrip(again.deps, { ...request, reason: "manual_refresh" });
-    // Hotels (7 day cache) and daily spend (shared cache) cost nothing, so flights may use the whole cap.
     const flights = again.calls.filter((c) => c.engine === "google_flights").length;
     expect(flights).toBeGreaterThanOrEqual(5);
     expect(out.searchesUsed).toBe(flights);
-    expect(again.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(0);
+    expect(again.calls.filter((c) => c.engine !== "google_flights")).toHaveLength(0);
   });
 });
 
@@ -671,21 +681,16 @@ describe("cache", () => {
     expect(b.status).toBe("succeeded");
   });
 
-  it("does not cache a provider error response", async () => {
-    const h = harness({ rates: () => [] });
-    h.deps.search = async (p) => {
-      if (p.engine === "google_hotels") return { text: JSON.stringify({ error: "quota" }), fetchedAt: NOW.toISOString() };
-      return fakeSearch().search(p);
-    };
+  it("does not save a failed lodging estimate, so the next run asks again", async () => {
+    const h = harness({ lodging: fakeLodging(() => ({ status: "missing", reason: "Claude output failed validation" })) });
     await priceTrip(h.deps, request);
-    const key = cacheKey(buildHotelParams({ cityId: "rome", query: "Hotels in Rome, Italy", checkIn: "2026-12-14", checkOut: "2026-12-18", currency: "CAD" }));
-    expect(h.mem.provider.has(key)).toBe(false);
+    expect([...h.mem.provider.keys()].some((k) => k.startsWith("claude_lodging"))).toBe(false);
   });
 });
 
 describe("outages and manual rows", () => {
-  it("marks only lodging missing when the hotels provider fails", async () => {
-    const h = harness({ failHotels: true });
+  it("marks only lodging missing when the lodging estimate fails", async () => {
+    const h = harness({ lodging: fakeLodging(() => ({ status: "missing", reason: "down" })) });
     const out = await priceTrip(h.deps, request);
     for (const c of CITIES) {
       expect(progressOf(out).cities[c]).toMatchObject({ lodging: "missing", dailySpend: "priced" });
@@ -704,7 +709,7 @@ describe("outages and manual rows", () => {
 
   it("marks the run failed when nothing could be priced", async () => {
     const spend = fakeDailySpend(() => ({ status: "missing", reason: "down" }));
-    const h = harness({ failFlights: true, failHotels: true, dailySpend: spend });
+    const h = harness({ failFlights: true, lodging: fakeLodging(() => ({ status: "missing", reason: "down" })), dailySpend: spend });
     const out = await priceTrip(h.deps, request);
     expect(out.status).toBe("failed");
   });
@@ -757,7 +762,7 @@ describe("retry once", () => {
     expect(progressOf(out).cities.rome?.dailySpend).toBe("priced");
     expect(spend.asked.filter((c) => c === "Rome, Italy")).toHaveLength(2);
     expect(sleeps).toEqual([2000]);
-    // 3 cities of Claude requests plus one retry, on top of the flights and hotels searches.
+    // 3 cities of Claude requests plus one retry, on top of the flights searches.
     const searches = h.calls.length;
     expect(out.searchesUsed).toBe(searches + CITIES.length + 1);
   });
@@ -797,32 +802,4 @@ describe("retry once", () => {
     expect(progressOf(out).cities.barcelona?.dailySpend).toBe("missing");
   });
 
-  it("retries a failed hotels search once and then prices the city", async () => {
-    sleeps.length = 0;
-    const h = harness();
-    const base = h.deps.search;
-    let failed = false;
-    h.deps.search = async (p) => {
-      if (p.engine === "google_hotels" && p.q?.includes("Rome") && !failed) {
-        failed = true;
-        throw new Error("boom");
-      }
-      return base(p);
-    };
-    const out = await priceTrip(h.deps, request);
-    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
-    expect(sleeps).toEqual([2000]);
-  });
-
-  it("does not retry hotels on a rejected key and says why", async () => {
-    sleeps.length = 0;
-    const h = harness();
-    h.deps.search = async (p) => {
-      if (p.engine === "google_hotels") throw new Error("HTTP 403");
-      return fakeSearch().search(p);
-    };
-    const out = await priceTrip(h.deps, request);
-    expect(sleeps).toEqual([]);
-    expect(progressOf(out).cities.rome?.notes).toContain("hotels: provider rejected the key (status 403)");
-  });
 });

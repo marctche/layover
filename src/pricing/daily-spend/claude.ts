@@ -23,7 +23,7 @@ export interface SpendClient {
       model: string;
       max_tokens: number;
       system: string;
-      tools: ReadonlyArray<Record<string, unknown>>;
+      tools?: ReadonlyArray<Record<string, unknown>>;
       messages: ReadonlyArray<{ role: "user"; content: string }>;
     }, opts?: { signal?: AbortSignal }): Promise<{ stop_reason: string | null; content: ReadonlyArray<{ type: string; text?: string }> }>;
   };

@@ -8,6 +8,7 @@ import { haversineKm } from "@/domain/planner/geo";
 import type { PlannerCity, PlannerFixedEvent, PlannerHome, PlannerInput } from "@/domain/planner/types";
 import type { Airport } from "@/domain/airports/search";
 import { createDailySpendProvider, type SpendClient } from "@/pricing/daily-spend/claude";
+import { createLodgingProvider } from "@/pricing/lodging/claude";
 import { createFxProvider, type FxTable } from "@/pricing/fx/ecb";
 import { priceTrip } from "@/pricing/service/service";
 import type { Caps, PricingDeps, PricingOutcome, PricingTrip } from "@/pricing/service/types";
@@ -151,6 +152,7 @@ export async function runTripPricing(input: { tripId: string; reason: RunReason;
       },
       now,
     }),
+    lodging: createLodgingProvider({ client: anthropicClient(process.env.ANTHROPIC_API_KEY ?? ""), now }),
     fx: createFxProvider({ fetch: (url) => fetch(url), cache: { get: async (day) => fxDays.get(day) ?? null, put: async (day, t) => void fxDays.set(day, t) }, now }),
     caps: capsFromEnv(process.env),
     now,
