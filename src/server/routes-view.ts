@@ -13,7 +13,7 @@ import type { RouteOptionsResult } from "@/domain/engine/types";
 import type { Money } from "@/domain/money/money";
 import type { PriceSource, TripInput } from "@/domain/trip/types";
 import { requireMember, requireUser } from "./access";
-import { ENGINE_VERSION, HOME_ID, buildEngineInput, hashEngineInput, type CityCostPick, type EngineInputIssue } from "./engine-input";
+import { HOME_ID, buildEngineInput, hashEngineInput, type CityCostPick, type EngineInputIssue } from "./engine-input";
 import { ServiceError } from "./errors";
 import { labAskInput, parseInput, tripScopedInput } from "./schemas";
 import { engineResultForHash, loadEngineSnapshot } from "./scenarios";
