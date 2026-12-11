@@ -64,8 +64,8 @@ async function seedAll() {
   await c.query(INSERT_QUOTE, [s.tripId, tokyo, seoul, "manual", s.coordinator]);
   await asUser(c, s.bob);
   await c.query("select public.set_my_availability($1, 2, $2::jsonb)", [s.tripId, JSON.stringify([{ start_date: "2027-03-01", end_date: "2027-03-10" }])]);
-  await c.query(INSERT_SCENARIO, [s.tripId, hash("a"), s.bob]);
   await asAdmin(c);
+  await c.query(INSERT_SCENARIO, [s.tripId, hash("a"), s.bob]);
 }
 
 describe("access to the new tables", () => {
@@ -277,25 +277,26 @@ describe("quotes", () => {
 });
 
 describe("route_scenarios", () => {
-  it("lets a member save a run as themselves, and everyone in the trip read it", async () => {
-    await asUser(c, s.bob);
-    expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), s.bob])).error).toBeUndefined();
+  it("lets everyone in the trip read a saved run, and nobody else", async () => {
+    await asAdmin(c); // server code writes runs with the secret key
+    await c.query(INSERT_SCENARIO, [s.tripId, hash("a"), s.bob]);
     await asUser(c, s.carol);
     expect(await count("route_scenarios")).toBe(1);
     await asUser(c, s.outsider);
     expect(await count("route_scenarios")).toBe(0);
   });
 
-  it("refuses a run saved as someone else, by an outsider, or with no creator", async () => {
-    await asUser(c, s.bob);
-    expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), s.carol])).error).toBeDefined();
-    expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), null])).error).toBeDefined();
-    await asUser(c, s.outsider);
-    expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), s.outsider])).error).toBeDefined();
+  it("refuses an insert from any signed-in user, members and the coordinator included", async () => {
+    for (const user of [s.bob, s.coordinator, s.outsider]) {
+      await asUser(c, user);
+      expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), user])).error?.code, user).toBe("42501");
+    }
+    await asAdmin(c);
+    expect(await count("route_scenarios")).toBe(0);
   });
 
   it("refuses updates and deletes by everyone, the coordinator included", async () => {
-    await asUser(c, s.bob);
+    await asAdmin(c);
     await c.query(INSERT_SCENARIO, [s.tripId, hash("a"), s.bob]);
     for (const user of [s.bob, s.coordinator]) {
       await asUser(c, user);
@@ -307,7 +308,7 @@ describe("route_scenarios", () => {
   });
 
   it("allows one run per trip, engine version and input hash", async () => {
-    await asUser(c, s.bob);
+    await asAdmin(c);
     await c.query(INSERT_SCENARIO, [s.tripId, hash("a"), s.bob]);
     expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("a"), s.carol])).error).toBeDefined();
     expect((await attempt(c, INSERT_SCENARIO, [s.tripId, hash("b"), s.bob])).error).toBeUndefined();
@@ -315,7 +316,7 @@ describe("route_scenarios", () => {
   });
 
   it("rejects a malformed hash", async () => {
-    await asUser(c, s.bob);
+    await asAdmin(c);
     expect((await attempt(c, INSERT_SCENARIO, [s.tripId, "not-a-hash", s.bob])).error?.code).toBe("23514");
   });
 });

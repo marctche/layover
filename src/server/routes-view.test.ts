@@ -144,6 +144,8 @@ describe("getRoutesView availability", () => {
     expect(v.availability.rejections.map((r) => r.reason)).toContain("min_nights_exceeded");
     expect(v.availability.dropOptions.map((d) => d.name).sort()).toEqual(["Osaka", "Seoul"]);
     expect(v.availability.dropOptions.every((d) => d.feasibleCount > 0)).toBe(true);
+    // Messages and names shown to travelers use the short city name, never "Osaka, Japan".
+    expect(JSON.stringify(v.availability)).not.toMatch(/Japan|Korea/);
   });
 
   it("refuses non-members and unknown trips alike", async () => {
