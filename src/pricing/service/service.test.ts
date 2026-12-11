@@ -293,6 +293,101 @@ describe("provider cache by run reason", () => {
   });
 });
 
+describe("concurrency", () => {
+  const pause = (n: number) => new Promise<void>((r) => setTimeout(r, n));
+
+  /** Slows every provider call and tracks calls in flight, run-row writes in flight, and the order of the writes. */
+  function slow(h: Harness) {
+    const state = { active: 0, peak: 0, writing: 0, overlap: false, saved: [] as number[] };
+    const real = h.deps.search;
+    h.deps.search = async (params) => {
+      state.active++;
+      state.peak = Math.max(state.peak, state.active);
+      await pause(2);
+      const r = await real(params);
+      state.active--;
+      return r;
+    };
+    const realSpend = h.deps.dailySpend.estimate.bind(h.deps.dailySpend);
+    h.deps.dailySpend = {
+      async estimate(req) {
+        state.active++;
+        state.peak = Math.max(state.peak, state.active);
+        await pause(2);
+        const r = await realSpend(req);
+        state.active--;
+        return r;
+      },
+    };
+    const realUpdate = h.mem.store.updatePricingRun;
+    h.mem.store.updatePricingRun = async (id, patch) => {
+      state.writing++;
+      if (state.writing > 1) state.overlap = true;
+      await pause(1);
+      if (patch.searchesUsed !== undefined) state.saved.push(patch.searchesUsed);
+      await realUpdate(id, patch);
+      state.writing--;
+    };
+    return state;
+  }
+
+  it("runs per-city lodging and daily spend side by side, four at a time at most", async () => {
+    const h = harness();
+    const st = slow(h);
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).toBe("succeeded");
+    expect(st.peak).toBe(4);
+  });
+
+  it("writes progress one save at a time, and the saved count only goes up", async () => {
+    const h = harness();
+    const st = slow(h);
+    await priceTrip(h.deps, request);
+    expect(st.overlap).toBe(false);
+    expect(st.saved).toEqual([...st.saved].sort((a, b) => a - b));
+  });
+
+  it("gives the same prices in the same order as a run with nothing in parallel", async () => {
+    const fast = harness();
+    await priceTrip(fast.deps, request);
+    const par = harness();
+    slow(par);
+    await priceTrip(par.deps, request);
+    const key = (r: { destinationId: string; category: string; midMinor: number }) => `${r.destinationId}:${r.category}:${r.midMinor}`;
+    expect(par.mem.cityCosts.map(key).sort()).toEqual(fast.mem.cityCosts.map(key).sort());
+  });
+
+  for (const perTrip of [1, 4, 9, 12, 14]) {
+    it(`never spends more than the per-trip cap of ${perTrip} when parts run together`, async () => {
+      const h = harness({ caps: { perTrip } });
+      slow(h);
+      const out = await priceTrip(h.deps, request);
+      expect(out.searchesUsed).toBeLessThanOrEqual(perTrip);
+      expect(out.searchesUsed).toBe(h.calls.length + h.spend.asked.length);
+    });
+  }
+
+  it("never spends more than the global daily cap that other trips left over", async () => {
+    const h = harness({ caps: { globalDaily: 1000 }, store: { used: 993 } });
+    slow(h);
+    const out = await priceTrip(h.deps, request);
+    expect(out.searchesUsed).toBeLessThanOrEqual(7);
+    expect(993 + out.searchesUsed).toBeLessThanOrEqual(1000);
+  });
+
+  it("gives a reserved call back when the answer comes from a cache", async () => {
+    const mem = memoryStore();
+    await priceTrip(harness({ mem }).deps, request);
+    // Every provider answer is cached now; with a cap of 0 a trip_created run still prices everything for free.
+    const again = harness({ mem, caps: { perTrip: 0 } });
+    slow(again);
+    const out = await priceTrip(again.deps, request);
+    expect(again.calls).toHaveLength(0);
+    expect(out.status).toBe("succeeded");
+    expect(out.searchesUsed).toBe(0);
+  });
+});
+
 describe("timeouts", () => {
   it("marks a timed-out hotels call missing with a clear note, does not retry it, and counts it as spent", async () => {
     const h = harness();

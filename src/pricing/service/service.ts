@@ -12,6 +12,7 @@ import { planSearches } from "@/domain/planner/plan";
 import { money } from "@/domain/money/money";
 import type { NewLiveQuote, NewPricedCityCost, RunReason } from "@/server/pricing-store";
 import { buildHotelParams, priceCityHotels } from "../hotels/hotels";
+import { mapLimit, PROVIDER_CONCURRENCY, serialQueue } from "../concurrency";
 import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
 import { cacheKey, type SearchCache } from "../serpapi/cache";
@@ -64,6 +65,15 @@ const hasErrorBody = (text: string): boolean => {
 };
 
 /** A refresh asks the providers again; only a trip's first run may reuse the 24 h cache. */
+interface Budget {
+  /** Promises one paid call, or says none is left. */
+  reserve(): boolean;
+  /** A promised call was made. */
+  spend(): void;
+  /** Gives back promised calls that were not made. */
+  release(n: number): void;
+}
+
 const readsProviderCache = (reason: RunReason) => reason === "trip_created";
 
 export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise<PricingOutcome> {
@@ -77,7 +87,23 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
 
   const usedElsewhere = await store.searchesUsedSince(startOfUtcDay(now()));
   let used = 0;
-  const remaining = () => Math.max(0, Math.min(deps.caps.perTrip - used, deps.caps.globalDaily - usedElsewhere - used));
+  /** Paid calls promised to parts that are running but have not made them yet. Reserving first keeps the caps exact when parts run side by side. */
+  let reserved = 0;
+  const remaining = () => Math.max(0, Math.min(deps.caps.perTrip - used - reserved, deps.caps.globalDaily - usedElsewhere - used - reserved));
+  const budget: Budget = {
+    reserve: () => {
+      if (remaining() < 1) return false;
+      reserved++;
+      return true;
+    },
+    spend: () => {
+      reserved--;
+      used++;
+    },
+    release: (n) => {
+      reserved -= n;
+    },
+  };
 
   const progress: RunProgress = {
     cities: Object.fromEntries(trip.planner.cities.map((c) => [c.id, { lodging: "pending", dailySpend: "pending", notes: [] } satisfies CityProgress])),
@@ -85,20 +111,39 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
     notRun: [],
     missing: [],
   };
+  // Parts finish in any order; the writes to the run row go one at a time so an older snapshot never lands after a newer one.
+  const enqueue = serialQueue();
   const save = (extra: { status?: "succeeded" | "partial" | "failed"; error?: string; finishedAt?: string } = {}) =>
-    store.updatePricingRun(run.id, { searchesUsed: used, progress: structuredClone(progress), ...extra });
+    enqueue(() => store.updatePricingRun(run.id, { searchesUsed: used, progress: structuredClone(progress), ...extra }));
+  const readCache = readsProviderCache(req.reason);
 
   try {
-    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readsProviderCache(req.reason));
+    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readCache);
     await save();
     const stays = await deps.mostWantedStays(req.tripId).catch(() => null);
-    for (const city of trip.planner.cities) {
+    // Each city's lodging and daily spend are independent of every other part, so they run side by side.
+    const parts = trip.planner.cities.flatMap((city) => {
       const state = progress.cities[city.id] as CityProgress;
-      state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, remaining, () => (used += 1), now, readsProviderCache(req.reason));
-      await save();
-      state.dailySpend = await priceDailySpend(deps, trip, city.id, state, remaining, () => (used += 1), now);
-      await save();
-    }
+      return [
+        async () => {
+          state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, budget, now, readCache);
+          await save();
+        },
+        async () => {
+          state.dailySpend = await priceDailySpend(deps, trip, city.id, state, budget, now);
+          await save();
+        },
+      ];
+    });
+    let failure: { error: unknown } | null = null;
+    await mapLimit(parts, PROVIDER_CONCURRENCY, async (part) => {
+      try {
+        await part();
+      } catch (error) {
+        failure ??= { error };
+      }
+    });
+    if (failure) throw (failure as { error: unknown }).error;
   } catch (err) {
     const error = (err instanceof Error ? err.message : "unexpected error").slice(0, 500);
     await save({ status: "failed", error, finishedAt: now().toISOString() });
@@ -158,8 +203,7 @@ async function priceLodging(
   cityId: string,
   stay: StayDates | null,
   state: CityProgress,
-  remaining: () => number,
-  spend: () => void,
+  budget: Budget,
   now: () => Date,
   readCache: boolean,
 ): Promise<PartState> {
@@ -173,68 +217,79 @@ async function priceLodging(
   const params: SearchParams = buildHotelParams(query);
   const key = cacheKey(params);
   const hit = readCache ? await deps.store.getProviderResponse(key, now()) : null;
-  if (!hit && remaining() < 1) {
-    state.notes.push("search cap reached before this city's hotels");
-    return "not_run";
+  // Calls this part holds under the caps and has not yet made; given back when the part ends.
+  let held = 0;
+  if (!hit) {
+    if (!budget.reserve()) {
+      state.notes.push("search cap reached before this city's hotels");
+      return "not_run";
+    }
+    held = 1;
   }
-  let fetched: { text: string; fetchedAt: string } | null = hit;
-  let rejectedStatus: number | null = null;
-  let timedOut: string | null = null;
-  const attempt = () =>
-    priceCityHotels(query, {
-      search: async (p) => {
-        if (fetched) return fetched;
-        spend();
-        try {
-          fetched = await deps.search(p);
-        } catch (err) {
-          if (err instanceof SerpApiTimeoutError) timedOut = err.message;
-          const m = /HTTP (401|403)\b/.exec(err instanceof Error ? err.message : "");
-          if (m) rejectedStatus = Number(m[1]);
-          throw err;
-        }
-        return fetched;
-      },
-    });
-  let result = await attempt();
-  // One retry for a failed provider call. It is a paid call, so it needs room under the caps; a
-  // rejected key is not retried.
-  if (!result.ok && result.reason === "provider_error" && rejectedStatus === null && timedOut === null && !hit && remaining() >= 1) {
-    await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
-    fetched = null;
-    result = await attempt();
+  try {
+    let fetched: { text: string; fetchedAt: string } | null = hit;
+    let rejectedStatus: number | null = null;
+    let timedOut: string | null = null;
+    const attempt = () =>
+      priceCityHotels(query, {
+        search: async (p) => {
+          if (fetched) return fetched;
+          budget.spend();
+          held--;
+          try {
+            fetched = await deps.search(p);
+          } catch (err) {
+            if (err instanceof SerpApiTimeoutError) timedOut = err.message;
+            const m = /HTTP (401|403)\b/.exec(err instanceof Error ? err.message : "");
+            if (m) rejectedStatus = Number(m[1]);
+            throw err;
+          }
+          return fetched;
+        },
+      });
+    let result = await attempt();
+    // One retry for a failed provider call. It is a paid call, so it needs room under the caps; a
+    // rejected key is not retried.
+    if (!result.ok && result.reason === "provider_error" && rejectedStatus === null && timedOut === null && !hit && budget.reserve()) {
+      held++;
+      await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
+      fetched = null;
+      result = await attempt();
+    }
+    if (!result.ok) {
+      if (!hit && fetched && hasErrorBody((fetched as { text: string }).text)) await recordProviderFailure(deps, params, fetched as { text: string; fetchedAt: string });
+      state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : timedOut !== null ? `hotels: ${timedOut}` : `hotels: ${result.reason}`);
+      return "missing";
+    }
+    if (!hit && fetched) {
+      // Only a usable answer is cached, so a provider error is retried next time.
+      const entry = fetched as { text: string; fetchedAt: string };
+      await deps.store.putProviderResponse(key, entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
+    }
+    const t = result.perPersonPerNight;
+    const row: NewPricedCityCost = {
+      destinationId: cityId,
+      category: "lodging",
+      lowMinor: t.budget.amountMinor,
+      midMinor: t.mid.amountMinor,
+      highMinor: t.comfort.amountMinor,
+      currency: trip.currency,
+      source: "live",
+      provider: HOTELS_PROVIDER,
+      pricedCheckIn: result.checkIn,
+      pricedCheckOut: result.checkOut,
+      fxRate: null,
+      fxDate: null,
+      expiresAt: plus(result.fetchedAt, QUOTE_TTL_MS),
+      sourceUrl: result.url ?? null,
+      fetchedAt: result.fetchedAt,
+    };
+    await deps.store.insertPricedCityCosts(trip.tripId, [row]);
+    if (result.thin) state.lodgingThin = true;
+    return "priced";
+  } finally {
+    budget.release(held);
   }
-  if (!result.ok) {
-    if (!hit && fetched && hasErrorBody((fetched as { text: string }).text)) await recordProviderFailure(deps, params, fetched as { text: string; fetchedAt: string });
-    state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : timedOut !== null ? `hotels: ${timedOut}` : `hotels: ${result.reason}`);
-    return "missing";
-  }
-  if (!hit && fetched) {
-    // Only a usable answer is cached, so a provider error is retried next time.
-    const entry = fetched as { text: string; fetchedAt: string };
-    await deps.store.putProviderResponse(key, entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
-  }
-  const t = result.perPersonPerNight;
-  const row: NewPricedCityCost = {
-    destinationId: cityId,
-    category: "lodging",
-    lowMinor: t.budget.amountMinor,
-    midMinor: t.mid.amountMinor,
-    highMinor: t.comfort.amountMinor,
-    currency: trip.currency,
-    source: "live",
-    provider: HOTELS_PROVIDER,
-    pricedCheckIn: result.checkIn,
-    pricedCheckOut: result.checkOut,
-    fxRate: null,
-    fxDate: null,
-    expiresAt: plus(result.fetchedAt, QUOTE_TTL_MS),
-    sourceUrl: result.url ?? null,
-    fetchedAt: result.fetchedAt,
-  };
-  await deps.store.insertPricedCityCosts(trip.tripId, [row]);
-  if (result.thin) state.lodgingThin = true;
-  return "priced";
 }
 
 async function priceDailySpend(
@@ -242,66 +297,77 @@ async function priceDailySpend(
   trip: PricingTrip,
   cityId: string,
   state: CityProgress,
-  remaining: () => number,
-  spend: () => void,
+  budget: Budget,
   now: () => Date,
 ): Promise<PartState> {
   const place = trip.places[cityId];
   if (!place) return "missing";
   const year = Number(trip.planner.startDate.slice(0, 4));
   const cached = await deps.store.getDailySpend(place.key, year);
-  if (!cached && remaining() < 1) {
-    state.notes.push("search cap reached before this city's daily spend");
-    return "not_run";
+  // A call held under the caps and not yet made; given back when the part ends.
+  let held = 0;
+  if (!cached) {
+    if (!budget.reserve()) {
+      state.notes.push("search cap reached before this city's daily spend");
+      return "not_run";
+    }
+    held = 1;
   }
+  try {
+    let amounts: { currency: string; low: number; mid: number; high: number; fetchedAt: string };
+    if (cached) {
+      amounts = { currency: cached.currency, low: cached.lowMinor, mid: cached.midMinor, high: cached.highMinor, fetchedAt: cached.fetchedAt };
+    } else {
+      const ask = async () => {
+        const r = await deps.dailySpend.estimate({ city: place.label, year });
+        // A request answered from the provider's own cache cost nothing, so its held call stays held and is given back.
+        if (r.status !== "ok" || !r.cached) {
+          budget.spend();
+          held--;
+        }
+        return r;
+      };
+      let res = await ask();
+      // One retry for a failed call (a paid request, so it needs room under the caps). A rejected key
+      // is not retried.
+      if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && !isTimeoutReason(res.reason) && budget.reserve()) {
+        held++;
+        await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
+        res = await ask();
+      }
+      if (res.status !== "ok") {
+        state.notes.push(`daily spend: ${res.reason}`);
+        return "missing";
+      }
+      const e = res.estimate;
+      // The service is the one writer of the shared per-city, per-year cache; the provider's own cache is a no-op.
+      if (!res.cached) {
+        await deps.store.putDailySpend({ cityKey: place.key, year, currency: e.currency, lowMinor: e.low, midMinor: e.typical, highMinor: e.high, source: "estimate", provider: DAILY_SPEND_PROVIDER, expiresAt: null, sources: e.sources, model: e.model });
+      }
+      amounts = { currency: e.currency, low: e.low, mid: e.typical, high: e.high, fetchedAt: e.fetchedAt };
+    }
 
-  let amounts: { currency: string; low: number; mid: number; high: number; fetchedAt: string };
-  if (cached) {
-    amounts = { currency: cached.currency, low: cached.lowMinor, mid: cached.midMinor, high: cached.highMinor, fetchedAt: cached.fetchedAt };
-  } else {
-    const ask = async () => {
-      const r = await deps.dailySpend.estimate({ city: place.label, year });
-      // A request that was answered from the provider's own cache cost nothing.
-      if (r.status !== "ok" || !r.cached) spend();
-      return r;
-    };
-    let res = await ask();
-    // One retry for a failed call (a paid request, so it needs room under the caps). A rejected key
-    // is not retried.
-    if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && !isTimeoutReason(res.reason) && remaining() >= 1) {
-      await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
-      res = await ask();
+    let low = amounts.low;
+    let mid = amounts.mid;
+    let high = amounts.high;
+    let fxRate: number | null = null;
+    let fxDate: string | null = null;
+    if (amounts.currency !== trip.currency) {
+      try {
+        const [l, m, h] = await Promise.all([amounts.low, amounts.mid, amounts.high].map((x) => deps.fx.convert(money(x, amounts.currency), trip.currency)) as [Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>]);
+        [low, mid, high] = [l.money.amountMinor, m.money.amountMinor, h.money.amountMinor];
+        fxRate = m.rate;
+        fxDate = m.rateDate;
+      } catch {
+        state.notes.push("daily spend: currency conversion unavailable");
+        return "missing";
+      }
     }
-    if (res.status !== "ok") {
-      state.notes.push(`daily spend: ${res.reason}`);
-      return "missing";
-    }
-    const e = res.estimate;
-    // The service is the one writer of the shared per-city, per-year cache; the provider's own cache is a no-op.
-    if (!res.cached) {
-      await deps.store.putDailySpend({ cityKey: place.key, year, currency: e.currency, lowMinor: e.low, midMinor: e.typical, highMinor: e.high, source: "estimate", provider: DAILY_SPEND_PROVIDER, expiresAt: null, sources: e.sources, model: e.model });
-    }
-    amounts = { currency: e.currency, low: e.low, mid: e.typical, high: e.high, fetchedAt: e.fetchedAt };
+    await deps.store.insertPricedCityCosts(trip.tripId, [
+      { destinationId: cityId, category: "daily_spend", lowMinor: low, midMinor: mid, highMinor: high, currency: trip.currency, source: "estimate", provider: DAILY_SPEND_PROVIDER, pricedCheckIn: null, pricedCheckOut: null, fxRate, fxDate, expiresAt: null, fetchedAt: now().toISOString() },
+    ]);
+    return "priced";
+  } finally {
+    budget.release(held);
   }
-
-  let low = amounts.low;
-  let mid = amounts.mid;
-  let high = amounts.high;
-  let fxRate: number | null = null;
-  let fxDate: string | null = null;
-  if (amounts.currency !== trip.currency) {
-    try {
-      const [l, m, h] = await Promise.all([amounts.low, amounts.mid, amounts.high].map((x) => deps.fx.convert(money(x, amounts.currency), trip.currency)) as [Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>]);
-      [low, mid, high] = [l.money.amountMinor, m.money.amountMinor, h.money.amountMinor];
-      fxRate = m.rate;
-      fxDate = m.rateDate;
-    } catch {
-      state.notes.push("daily spend: currency conversion unavailable");
-      return "missing";
-    }
-  }
-  await deps.store.insertPricedCityCosts(trip.tripId, [
-    { destinationId: cityId, category: "daily_spend", lowMinor: low, midMinor: mid, highMinor: high, currency: trip.currency, source: "estimate", provider: DAILY_SPEND_PROVIDER, pricedCheckIn: null, pricedCheckOut: null, fxRate, fxDate, expiresAt: null, fetchedAt: now().toISOString() },
-  ]);
-  return "priced";
 }

@@ -12,7 +12,7 @@ import { renderReport } from "./report";
 import { runPlan } from "./run";
 import { fakeResponse, fakeSearch, memoryCache } from "./run.fixtures";
 import { diskCache, cacheKey } from "./serpapi/cache";
-import { SerpApiError, buildSearchParams, searchOnce } from "./serpapi/client";
+import { SerpApiError, SerpApiTimeoutError, buildSearchParams, searchOnce } from "./serpapi/client";
 
 function planOf(input: PlannerInput) {
   const plan = planSearches(input);
@@ -24,6 +24,69 @@ const jaws = europe.searches.filter((s) => s.kind === "open_jaw");
 const oneWays = europe.searches.filter((s) => s.kind === "one_way");
 const run = (searches: PlannedSearch[], deps: Partial<Parameters<typeof runPlan>[1]> & { search: Parameters<typeof runPlan>[1]["search"] }) =>
   runPlan(searches, { input: europeDryRun, maxSearches: 100, ...deps });
+
+/** A provider that answers after a pause and records how many calls were in flight at once. */
+function slowSearch() {
+  const inner = fakeSearch();
+  let active = 0;
+  let peak = 0;
+  const search: typeof inner.search = async (params) => {
+    active++;
+    peak = Math.max(peak, active);
+    // Calls finish out of order: later ones answer sooner.
+    for (let i = 0; i < 5 - (inner.calls.length % 5); i++) await new Promise((r) => setTimeout(r, 0));
+    const r = await inner.search(params);
+    active--;
+    return r;
+  };
+  return { search, calls: inner.calls, peak: () => peak };
+}
+
+describe("concurrency", () => {
+  it("runs independent searches side by side, four at a time at most", async () => {
+    const slow = slowSearch();
+    const r = await run(europe.searches, { search: slow.search });
+    expect(slow.peak()).toBe(4);
+    expect(r.usable.length).toBeGreaterThan(0);
+  });
+
+  it("gives the same result and order as one at a time", async () => {
+    const one = await run(europe.searches, { search: slowSearch().search, concurrency: 1 });
+    const four = await run(europe.searches, { search: slowSearch().search });
+    expect(four.usable.map((p) => p.id)).toEqual(one.usable.map((p) => p.id));
+    expect(four.paidCalls).toBe(one.paidCalls);
+  });
+
+  for (const cap of [1, 2, 3, 5, 7, 9]) {
+    it(`never makes more than ${cap} paid calls under concurrency, and an open-jaw is never left half done`, async () => {
+      const slow = slowSearch();
+      const r = await run(europe.searches, { search: slow.search, maxSearches: cap });
+      expect(slow.calls.length).toBeLessThanOrEqual(cap);
+      expect(r.paidCalls).toBe(slow.calls.length);
+      const sequential = await run(europe.searches, { search: fakeSearch().search, maxSearches: cap, concurrency: 1 });
+      expect(r.notRun.map((n) => n.id)).toEqual(sequential.notRun.map((n) => n.id));
+      expect(r.paidCalls).toBe(sequential.paidCalls);
+    });
+  }
+
+  it("counts a timed-out call as paid and moves on", async () => {
+    const inner = fakeSearch();
+    let first = true;
+    const r = await run(oneWays.slice(0, 3), {
+      search: async (params) => {
+        if (first) {
+          first = false;
+          throw new SerpApiTimeoutError(10_000);
+        }
+        return inner.search(params);
+      },
+    });
+    expect(r.paidCalls).toBe(3);
+    expect(r.missing).toHaveLength(1);
+    expect(r.missing[0]?.detail).toBe("timed out after 10 s");
+    expect(r.usable).toHaveLength(2);
+  });
+});
 
 describe("search limit", () => {
   it("stops before overspending and records the rest as not run", async () => {
