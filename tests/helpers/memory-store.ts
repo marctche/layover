@@ -3,7 +3,7 @@
 // service refuses, not that a fake did. Methods a test never reaches throw.
 import { randomUUID } from "node:crypto";
 import { bandForAmount } from "@/domain/budget/bands";
-import type { CityCostRow } from "@/server/pricing-store";
+import type { CityCostRow, PricingStore } from "@/server/pricing-store";
 import type {
   AnswerZone,
   BudgetRow,
@@ -24,7 +24,7 @@ import type {
   WorkspaceStore,
 } from "@/server/store";
 
-type All = Store & PlanningStore & WorkspaceStore;
+type All = Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts">;
 
 interface TripData {
   trip: TripRow;
