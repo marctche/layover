@@ -13,13 +13,15 @@ export interface SearchCall {
   legs: readonly PlannedLeg[];
   /** From the chosen outbound option; makes this the return-leg call of a multi-city search. */
   departureToken?: string;
+  /** The trip currency. Defaults to CURRENCY. */
+  currency?: string;
 }
 
 /** Parameters without the key: safe to hash, cache and log. */
 export function buildSearchParams(call: SearchCall): SearchParams {
   const base: SearchParams = {
     engine: "google_flights",
-    currency: CURRENCY,
+    currency: call.currency ?? CURRENCY,
     gl: "ca",
     hl: "en",
     adults: String(ADULTS),

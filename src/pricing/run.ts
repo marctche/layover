@@ -19,6 +19,8 @@ export interface RunDeps {
   /** One paid call. Cached responses never reach it. */
   search(params: SearchParams): Promise<{ text: string; fetchedAt: string }>;
   cache?: SearchCache;
+  /** The trip currency. Defaults to CURRENCY. */
+  currency?: string;
 }
 
 export interface MissingPrice {
@@ -63,6 +65,7 @@ const hasProviderError = (raw: unknown) => typeof (raw as { error?: unknown } | 
 
 export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<RunResult> {
   const { input } = deps;
+  const currency = deps.currency ?? CURRENCY;
   const cityAt = (id: string): LatLng => {
     const c = input.cities.find((x) => x.id === id);
     if (!c) throw new Error(`Search refers to unknown city "${id}"`);
@@ -89,7 +92,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     }
     const raw = parse((entry as { text: string }).text);
     if (!hit && raw !== null && !hasProviderError(raw)) deps.cache?.put(params, entry as { text: string; fetchedAt: string });
-    const request = requestFromPlan(search, legIndex, CURRENCY, ADULTS);
+    const request = requestFromPlan(search, legIndex, currency, ADULTS);
     const verified = verifySearchResponse(raw, request, (entry as { fetchedAt: string }).fetchedAt);
     return { ok: true, search: verified, cached: hit !== null };
   }
@@ -108,7 +111,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
 
   for (const [index, search] of plan.entries()) {
     const isJaw = search.kind === "open_jaw";
-    const firstParams = buildSearchParams({ kind: isJaw ? "multi_city" : "one_way", legs: search.legs });
+    const firstParams = buildSearchParams({ kind: isJaw ? "multi_city" : "one_way", legs: search.legs, currency });
     const needed = isJaw ? OPEN_JAW_CALLS : 1;
     if (!deps.cache?.get(firstParams) && remaining() < needed) {
       stopAt(index, `search limit ${deps.maxSearches} reached: needs ${needed}, ${remaining()} remaining`);
@@ -140,7 +143,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       miss(search, "no_valid_options", "no verified option carried a departure_token, so the return call was not made");
       continue;
     }
-    const backParams = buildSearchParams({ kind: "multi_city", legs: search.legs, departureToken: outbound.departureToken });
+    const backParams = buildSearchParams({ kind: "multi_city", legs: search.legs, departureToken: outbound.departureToken, currency });
     if (!deps.cache?.get(backParams) && remaining() < 1) {
       stopAt(index, `search limit ${deps.maxSearches} reached: the return call needs 1, 0 remaining`);
       break;

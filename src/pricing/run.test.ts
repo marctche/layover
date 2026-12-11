@@ -246,6 +246,15 @@ describe("search parameters and cache key", () => {
     expect(buildSearchParams({ kind: "multi_city", legs: jaw.legs, departureToken: "t" }).departure_token).toBe("t");
   });
 
+  it("searches in the trip currency when one is given", async () => {
+    const [ow] = oneWays as [PlannedSearch];
+    expect(buildSearchParams({ kind: "one_way", legs: ow.legs, currency: "USD" }).currency).toBe("USD");
+    const fake = fakeSearch();
+    await run([ow, jaws[0] as PlannedSearch], { search: fake.search, currency: "USD" });
+    expect(fake.calls.length).toBeGreaterThan(0);
+    expect(fake.calls.every((c) => c.currency === "USD")).toBe(true);
+  });
+
   it("keys ignore api_key and parameter order", () => {
     expect(cacheKey({ a: "1", b: "2" })).toBe(cacheKey({ b: "2", a: "1", api_key: "secret" }));
     expect(cacheKey({ a: "1" })).not.toBe(cacheKey({ a: "2" }));
