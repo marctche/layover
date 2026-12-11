@@ -474,3 +474,7 @@
   .route-facts__row--tiers { flex-wrap: wrap; }
   .route-facts__row--tiers .route-facts__v { flex: 1 0 100%; display: flex; flex-direction: column; align-items: flex-end; }
 }
+
+/* Route start and finish on the map: green start, red finish. */
+.pt.pt--start{fill:#1f9d55;stroke:#fff;stroke-width:1.5}
+.pt.pt--finish{fill:#d64545;stroke:#fff;stroke-width:1.5}

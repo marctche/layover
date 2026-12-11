@@ -212,13 +212,14 @@
       el('path', { 'class': 'route-leg' + (lg.estimated ? ' route-leg--new' : ''), d: 'M' + a.x.toFixed(1) + ' ' + a.y.toFixed(1) + ' Q' + qx.toFixed(1) + ' ' + qy.toFixed(1) + ' ' + b.x.toFixed(1) + ' ' + b.y.toFixed(1) }, legs);
     });
     var layer = el('g', null, svg);
-    cur.stops.forEach(function (s) {
+    cur.stops.forEach(function (s, si) {
       var p = P[s.code]; if (!p) return;
+      var end = si === 0 ? ' pt--start' : si === cur.stops.length - 1 ? ' pt--finish' : '';
       var meta = cityByDest[s.destId] || {};
       var cg = el('g', { 'data-city': s.code }, layer);
       if (meta.reason && /^Fixed/.test(meta.reason)) el('circle', { 'class': 'fixed-ring', cx: p.x, cy: p.y, r: 9.5 }, cg);
       else if (meta.required) el('circle', { 'class': 'must-ring', cx: p.x, cy: p.y, r: 8.5 }, cg);
-      el('circle', { 'class': 'pt', cx: p.x, cy: p.y, r: 5 }, cg);
+      el('circle', { 'class': 'pt' + end, cx: p.x, cy: p.y, r: end ? 6 : 5 }, cg);
       var nm = el('text', { x: p.x + 12, y: p.y - 2, 'class': 'nm halo' }, cg); nm.textContent = s.name;
       var sub = el('text', { x: p.x + 12, y: p.y + 14, 'class': 'sub halo' }, cg); sub.textContent = s.code + ' ' + s.nights + ' nights';
     });

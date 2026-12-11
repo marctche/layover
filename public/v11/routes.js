@@ -352,9 +352,10 @@
           }
         }
         var stopsG = m.el('g', null, root);
-        r.stops.forEach(function (s) {
+        r.stops.forEach(function (s, si) {
           var p = m.pos(s.code);
-          m.el('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 4, 'class': 'pt' }, stopsG);
+          var end = si === 0 ? ' pt--start' : si === r.stops.length - 1 ? ' pt--finish' : '';
+          m.el('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: end ? 5 : 4, 'class': 'pt' + end }, stopsG);
           var txt = m.el('text', { x: (p.x + 9).toFixed(1), y: (p.y + 4).toFixed(1), 'text-anchor': 'start', 'class': 'route-code halo' }, stopsG);
           txt.textContent = s.code;
         });
