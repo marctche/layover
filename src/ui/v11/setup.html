@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan a trip on Layover</title>
+<link rel="stylesheet" href="../pr-b-v2/tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,100..700&family=Martian+Mono:wdth,wght@75..112.5,400..600&display=swap" rel="stylesheet">
+<style>
+  /* Screen-local styles: the one canvas, calendar, combobox */
+  .canvas { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+  .canvas-map { order: -1; position: sticky; top: 0; z-index: 6; background: var(--bg); padding: var(--space-2) 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+  .canvas-map .map-host { aspect-ratio: auto; height: 190px; }
+  .canvas-map .map-caption, .canvas-map .map-legend { display: none; }
+  .map-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 32px; }
+  .map-head .flag-row { min-height: 20px; }
+  .canvas-form { min-width: 0; max-width: 560px; }
+  /* Below 1024px, once the Where step is done, the map shrinks to a one-line trip strip that opens on tap. */
+  .map-strip { display: none; }
+  @media (max-width: 1023.98px) {
+    .canvas-map.is-strip { gap: 0; padding: 0; }
+    .canvas-map.is-strip .map-strip { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 44px; padding: 0 var(--space-3); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); font-size: var(--fs-sm); font-weight: 600; text-align: left; cursor: pointer; }
+    .canvas-map.is-strip .map-strip .flag-row { min-height: 0; flex: none; }
+    .canvas-map.is-strip .map-strip .ms-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .canvas-map.is-strip .map-strip .ms-chev { width: 16px; height: 16px; flex: none; color: var(--muted); transform: rotate(90deg); transition: transform 150ms; }
+    .canvas-map.is-strip.is-open .map-strip .ms-chev { transform: rotate(-90deg); }
+    .canvas-map.is-strip .map-head, .canvas-map.is-strip .map-legend { display: none; }
+    .canvas-map.is-strip:not(.is-open) .map-frame { display: none; }
+    .canvas-map.is-strip.is-open { position: static; padding: 0; }
+    .canvas-map.is-strip.is-open .map-strip { margin-bottom: var(--space-2); }
+    .stage .stage-h { scroll-margin-top: 16px; }
+  }
+  .stage-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  @media (min-width: 640px) { .canvas-map .map-host { height: 260px; } .canvas-map .map-legend { display: flex; } }
+  @media (min-width: 1024px) {
+    .canvas { grid-template-columns: minmax(0, 540px) minmax(0, 1fr); gap: var(--space-7); }
+    .canvas-map { order: 0; top: 16px; padding: 0; background: transparent; }
+    .canvas-map .map-host { height: auto; aspect-ratio: 800 / 540; }
+    .canvas-map .map-caption { display: block; }
+  }
+  .stage { view-transition-name: stage; display: flex; flex-direction: column; gap: var(--space-5); margin-top: var(--space-5); }
+  .stage .stage-h:focus, .stage .stage-h:focus-visible { outline: none; box-shadow: none; }
+  .where-area { position: relative; display: flex; flex-direction: column; gap: var(--space-5); }
+  .cgroup { display: flex; flex-direction: column; gap: var(--space-2); }
+  .cgroup-head { display: flex; align-items: center; gap: var(--space-2); }
+  .cgroup-head .count { margin-left: auto; font-size: var(--fs-sm); color: var(--muted); }
+  .chip .chip-ind { width: 14px; height: 14px; margin-left: 2px; color: var(--muted); }
+  .chip.is-selected .chip-ind { color: var(--accent-hover); }
+  .counter { font-weight: 600; font-size: var(--fs-sm); color: var(--ink-2); }
+  .counter.is-full { color: var(--warn); }
+  .mock-tools { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .save-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); min-height: 32px; }
+  .save-status .icon { color: var(--accent); width: 1em; height: 1em; }
+  .ev-row { display: flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: 4px 0; }
+  .ev-row + .ev-row { border-top: 1px solid var(--line); }
+  .ev-row .grow strong { font-weight: 600; }
+  .when-grid { display: flex; flex-direction: column; gap: var(--space-4); }
+  .nights-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .airport-card { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+  .airport-code { font-size: 2rem; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+  .linkbox { display: flex; gap: var(--space-2); }
+  .linkbox input { flex: 1; min-width: 0; background: var(--sunk); }
+
+  /* Calendar (copied from v1, one month, event days marked) */
+  .cal { position: relative; width: 100%; max-width: 380px; }
+  .cal-bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+  .cal-mname { font-weight: 650; text-align: center; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 2px; }
+  .cal-dow { text-align: center; font-size: var(--fs-xs); color: var(--muted); font-weight: 600; padding: 4px 0; }
+  .cal-day { position: relative; min-height: 48px; touch-action: pan-y; user-select: none; -webkit-user-select: none; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-size: var(--fs-base); font-variant-numeric: tabular-nums; transition: background-color 150ms, color 150ms; }
+  .cal-day:hover:not(:disabled):not(.is-start):not(.is-end):not(.is-blocked) { background: var(--sunk); border-radius: var(--radius); }
+  .cal-day:disabled { color: oklch(0.7 0.01 250); cursor: not-allowed; text-decoration: line-through; text-decoration-color: var(--line); }
+  .cal-day.is-blocked { color: oklch(0.62 0.01 250); background: repeating-linear-gradient(135deg, transparent 0 5px, var(--sunk) 5px 8px); cursor: not-allowed; }
+  .cal-day.is-range { background: var(--accent-soft); color: var(--accent-hover); }
+  .cal-day.is-start, .cal-day.is-end { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+  .cal-day.is-start { border-radius: var(--radius) 0 0 var(--radius); }
+  .cal-day.is-end { border-radius: 0 var(--radius) var(--radius) 0; }
+  .cal-day.is-start.is-end, .cal-day.is-start.pending { border-radius: var(--radius); }
+  .cal-day { padding-bottom: 12px; }
+  /* Fixed event: a labelled band along the foot of the day (label on the first day of the event only). */
+  .cal-ev { position: absolute; left: 0; right: 0; bottom: 3px; height: 12px; display: block; background: var(--event); color: oklch(0.25 0.04 70); font-size: 9px; font-weight: 700; line-height: 12px; letter-spacing: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; pointer-events: none; }
+  .cal-ev.is-first { border-radius: 3px 0 0 3px; left: 2px; }
+  .cal-ev.is-last { border-radius: 0 3px 3px 0; right: 2px; }
+  .cal-ev.is-first.is-last { border-radius: 3px; }
+  .cal-events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--ink-2); }
+  .cal-events i { display: inline-block; width: 14px; height: 8px; border-radius: 2px; background: var(--event); margin-right: 6px; vertical-align: middle; }
+  .cal-day:focus-visible { z-index: 1; border-radius: var(--radius); }
+
+  /* Combobox (copied from v1) */
+  .combo { position: relative; }
+  .combo-list { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 4; margin: 0; padding: 4px; list-style: none; max-height: 264px; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: 0 8px 24px oklch(0.22 0.02 255 / 0.12); }
+  .combo-opt { display: flex; align-items: center; gap: var(--space-3); min-height: 48px; padding: 6px var(--space-3); border-radius: 8px; cursor: pointer; }
+  .combo-opt .code { font-weight: 700; min-width: 40px; font-variant-numeric: tabular-nums; }
+  .combo-opt .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .combo-opt .sub { font-size: var(--fs-sm); color: var(--muted); }
+  .combo-opt:hover { background: var(--sunk); }
+  .combo-opt.is-active { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+  .combo-opt[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; background: transparent; }
+  .combo-empty { padding: var(--space-3); color: var(--muted); font-size: var(--fs-sm); }
+  /* Country search and card grid */
+  .cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: var(--space-2); }
+  .cgrid .tile { min-height: 84px; }
+  .cgrid .tile .flag { width: 40px; height: 30px; }
+  .cgrid .tile-name { display: block; line-height: 1.25; }
+  .cgrid-note { font-size: var(--fs-sm); color: var(--muted); margin: 0; }
+  .more-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+  .more-field { max-width: 420px; }
+  .suggest-note { display: flex; gap: var(--space-2); align-items: flex-start; }
+  .suggest-note .badge { flex: none; margin-top: 1px; }
+  @media (max-width: 479.98px) { .linkbox { flex-direction: column; } .cal { max-width: none; } }
+</style>
+<link rel="stylesheet" href="setup.css">
+</head>
+<body>
+<a class="setup-skip" href="#stage">Skip to setup</a>
+<div class="setup-top">
+  <header class="setup-nav"><a href="home.html" class="setup-brand">Layover</a><span>Plan a trip</span><a href="home.html">All trips ↗</a></header>
+  <div class="setup-util">
+    <span class="save-status" id="save-status" role="status" aria-live="polite"></span>
+  </div>
+</div>
+
+<main class="page">
+  <div class="canvas">
+    <section class="canvas-form" aria-label="Trip setup">
+      <nav aria-label="Setup stages"><ol class="stage-nav" id="stage-nav"></ol><div class="wiz" aria-hidden="true"><span id="wiz-fill"></span></div></nav>
+      <div class="stage" id="stage">
+
+        <!-- WHERE -->
+        <section data-stage="where" aria-labelledby="h-where">
+          <div class="where-area" id="where-area">
+            <div class="stack-sm">
+              <h1 class="h2 stage-h" id="h-where" tabindex="-1">Where do you want to go?</h1>
+              <p class="help">Select a chosen city again to mark it must visit or add an event.</p>
+            </div>
+            <div class="field">
+              <label class="label" for="co-input">Search countries</label>
+              <input id="co-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search a country, like Italy or Peru" aria-controls="co-grid" aria-describedby="co-msg">
+              <p class="help sr-only" id="co-msg" role="status" aria-live="polite"></p>
+            </div>
+            <div class="cgrid" role="group" aria-label="Countries" id="co-grid"></div>
+            <div class="stack" id="groups"></div>
+            <p class="sr-only" id="ct-live" role="status" aria-live="polite"></p>
+            <p class="counter tabular" id="counter" aria-live="polite"></p>
+            <div id="ev-summary" hidden>
+              <h2 class="h3" id="ev-sum-h">Fixed events</h2>
+              <div class="list list-flush" id="ev-sum" role="list" aria-labelledby="ev-sum-h"></div>
+            </div>
+
+            <div class="popover" id="pop" role="dialog" aria-modal="false" aria-labelledby="pop-title" hidden>
+              <div class="stack-sm">
+                <div class="row row-between"><h2 class="h3" id="pop-title" tabindex="-1"></h2><button type="button" class="btn btn-quiet btn-sm" id="pop-close">Close</button></div>
+                <div class="switch-row">
+                  <span class="switch-text"><span class="label" id="sw-must-l">Must visit</span><span class="help" id="sw-must-h">Every route has to include it.</span></span>
+                  <button type="button" role="switch" class="switch" id="sw-must" aria-checked="false" aria-labelledby="sw-must-l" aria-describedby="sw-must-h"><span class="switch-track"></span></button>
+                </div>
+                <div class="switch-row">
+                  <span class="switch-text"><span class="label" id="sw-ev-l">Add event</span><span class="help" id="sw-ev-h">A fixed date, like a concert.</span></span>
+                  <button type="button" role="switch" class="switch" id="sw-ev" aria-checked="false" aria-labelledby="sw-ev-l" aria-describedby="sw-ev-h"><span class="switch-track"></span></button>
+                </div>
+                <div id="pop-events" class="stack-sm" hidden>
+                  <div id="ev-list"></div>
+                  <form id="ev-form" class="stack-sm" novalidate>
+                    <div class="field"><label class="label" for="ev-label">Event name</label><input id="ev-label" type="text" maxlength="40" autocomplete="off" placeholder="Concert, wedding, festival"></div>
+                    <div class="row" style="align-items:flex-start">
+                      <div class="field grow"><label class="label" for="ev-start">Date</label><input id="ev-start" type="date"></div>
+                      <div class="field grow"><label class="label" for="ev-end">Ends (optional)</label><input id="ev-end" type="date"></div>
+                    </div>
+                    <p class="error" id="ev-err" role="alert" hidden></p>
+                    <button type="submit" class="btn btn-secondary btn-sm" style="align-self:flex-start">Add event</button>
+                  </form>
+                </div>
+                <hr class="divider">
+                <button type="button" class="btn btn-quiet btn-sm" id="pop-remove" style="align-self:flex-start;color:var(--danger)"></button>
+              </div>
+            </div>
+            <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+          </div>
+          <div class="form-actions"><button type="button" class="btn btn-primary" id="go-when" aria-describedby="go-when-h">Continue</button></div>
+          <p class="help go-hint" id="go-when-h"></p>
+        </section>
+
+        <!-- WHEN -->
+        <section data-stage="when" aria-labelledby="h-when" hidden>
+          <div class="when-grid">
+            <h1 class="h2 stage-h" id="h-when" tabindex="-1">When are you going?</h1>
+            <div class="seg" role="radiogroup" aria-label="Trip length" id="presets">
+              <button type="button" role="radio" aria-checked="false" data-n="14">2 weeks</button>
+              <button type="button" role="radio" aria-checked="false" data-n="10">10 days</button>
+              <button type="button" role="radio" aria-checked="false" data-n="3">Long weekend</button>
+            </div>
+            <div class="when-row">
+            <div class="summary" id="date-summary"></div>
+            <div class="nights-row">
+              <span class="label" id="nights-l">Nights</span>
+              <div class="stepper" role="group" aria-labelledby="nights-l">
+                <button type="button" class="stepper-btn" id="n-minus" aria-label="One fewer night">&minus;</button>
+                <span class="stepper-val tabular" id="nights-roll" aria-hidden="true"></span>
+                <span class="sr-only" id="nights-val" role="status" aria-live="polite"></span>
+                <button type="button" class="stepper-btn" id="n-plus" aria-label="One more night">+</button>
+              </div>
+            </div>
+            </div>
+            <div class="notice notice-danger" id="date-msg" role="alert" hidden></div>
+            <div class="cal" id="cal">
+              <div class="cal-bar">
+                <button type="button" class="btn btn-quiet btn-icon" id="cal-prev" aria-label="Previous month">&lsaquo;</button>
+                <div class="cal-mname" id="cal-mname" aria-live="polite"></div>
+                <button type="button" class="btn btn-quiet btn-icon" id="cal-next" aria-label="Next month">&rsaquo;</button>
+              </div>
+              <div class="cal-grid" id="cal-grid" role="group" aria-label="Calendar. Pick a start day, then an end day."></div>
+            </div>
+            <p class="help" id="cal-help"></p>
+            <ul class="cal-events" id="cal-events" aria-label="Fixed events this month"></ul>
+          </div>
+          <div class="form-actions"><button type="button" class="btn btn-secondary" data-go="0">Back</button><button type="button" class="btn btn-primary" id="go-from">Continue</button></div>
+        </section>
+
+        <!-- FROM -->
+        <section data-stage="from" aria-labelledby="h-from" hidden>
+          <div class="stack from-stack">
+            <h1 class="h2 stage-h" id="h-from" tabindex="-1">Where are you flying from?</h1>
+            <div class="airport-card" id="ap-card"></div>
+            <div class="row" id="ap-actions" style="flex-wrap:wrap"></div>
+            <div class="field" id="ap-field" hidden>
+              <label class="label" for="ap-input">Search airports</label>
+              <div class="combo">
+                <input id="ap-input" type="text" role="combobox" aria-expanded="false" aria-controls="ap-list" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off" placeholder="Code, name or city">
+                <ul class="combo-list" id="ap-list" role="listbox" aria-label="Airports" hidden></ul>
+              </div>
+            </div>
+            <div class="name-row">
+              <div class="field"><label class="label" for="trip-name">Trip name</label><input id="trip-name" maxlength="60" placeholder="e.g. Asia ’27" value="Our next trip"></div>
+              <div class="field"><label class="label" for="trip-currency">Planning currency</label><select id="trip-currency"><option>CAD</option><option>USD</option><option>EUR</option><option>GBP</option><option>AUD</option></select></div>
+            </div>
+          </div>
+          <div class="form-actions"><button type="button" class="btn btn-secondary" data-go="1">Back</button><button type="button" class="btn btn-primary" id="go-invite">Continue</button></div>
+        </section>
+
+        <!-- INVITE -->
+        <section data-stage="invite" aria-labelledby="h-invite" hidden>
+          <div class="stack">
+            <h1 class="h2 stage-h" id="h-invite" tabindex="-1">Bring everyone along.</h1>
+            <div id="postcard-host"></div>
+            <div class="field link-field">
+              <label class="label" for="link-input">Invite link</label>
+              <div class="linkbox">
+                <input id="link-input" type="text" readonly value="https://layover.example/join/AbC123xYz">
+                <button type="button" class="btn btn-primary" id="copy-btn" style="min-width:116px">Copy link</button>
+                <button type="button" class="btn btn-secondary" id="share-btn">Share</button>
+              </div>
+              <p class="sr-only" id="copy-live" role="status" aria-live="polite"></p>
+            </div>
+            <p class="help">Friends confirm joining and set a private budget themselves.</p>
+          </div>
+          <div class="form-actions"><button type="button" class="btn btn-secondary" data-go="2">Back</button><a class="btn btn-primary" href="trip.html" id="see-trip">Open the trip</a></div>
+        </section>
+      </div>
+    </section>
+
+    <aside class="canvas-map is-strip" id="canvas-map" aria-label="Trip map">
+      <button type="button" class="map-strip" id="map-strip" aria-expanded="false" aria-controls="map-body"><span class="flag-row" id="strip-flags"></span><span class="ms-text" id="strip-text"></span><span class="ms-act" id="strip-act">Show map</span><span class="ms-chev" aria-hidden="true"></span></button>
+      <div class="map-frame" id="map-body"><div id="map"></div></div>
+      <p class="map-legend" aria-hidden="true"><span><i class="key-dot"></i>City</span><span><i class="key-ring"></i>Must visit</span><span><i class="key-ev"></i>Has an event</span></p>
+    </aside>
+  </div>
+</main>
+
+<script src="vendor/d3-array.min.js"></script><script src="vendor/d3-geo.min.js"></script><script src="vendor/topojson-client.min.js"></script>
+<script src="../pr-b-v2/icons.js"></script><script src="../pr-b-v2/geo-data.js"></script><script src="../pr-b-v2/flags-data.js"></script><script src="vendor/world-data.js"></script><script src="../pr-b-v2/map-d3.js"></script>
+<script src="vendor/airports-lite.js"></script><script src="setup-map.js"></script><script src="../pr-b-v2/ui.js"></script><script src="setup.js"></script></body></html>
