@@ -185,7 +185,7 @@
   <a class="menu__item" role="menuitem" tabindex="-1" href="#profile" data-demo="your profile"><svg class="i" data-i="user" aria-hidden="true"></svg>Profile</a>
   <a class="menu__item" role="menuitem" tabindex="-1" href="#notifications" data-demo="notification settings"><svg class="i" data-i="sliders" aria-hidden="true"></svg>Notification settings</a>
   <div class="menu__sep" role="separator"></div>
-  <a class="menu__item" role="menuitem" tabindex="-1" href="#sign-out" data-demo="signing out"><svg class="i" data-i="logout" aria-hidden="true"></svg>Sign out</a>
+  <form method="post" action="/auth/sign-out" style="display:contents"><button type="submit" class="menu__item" role="menuitem" tabindex="-1" style="background:none;border:0;font:inherit;color:inherit;width:100%;text-align:left;cursor:pointer"><svg class="i" data-i="logout" aria-hidden="true"></svg>Sign out</button></form>
 </div>
 
 <div class="menu" id="row-menu" role="menu" hidden></div>
