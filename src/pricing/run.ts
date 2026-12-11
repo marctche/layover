@@ -24,7 +24,7 @@ export interface RunDeps {
   onProviderError?(params: SearchParams, entry: { text: string; fetchedAt: string }): void | Promise<void>;
   /** The trip currency. Defaults to CURRENCY. */
   currency?: string;
-  /** Provider calls in flight at once. Defaults to 4. */
+  /** Provider calls in flight at once. Defaults to PROVIDER_CONCURRENCY. */
   concurrency?: number;
 }
 

@@ -71,18 +71,18 @@ describe("calls that are not billed", () => {
 });
 
 describe("concurrency", () => {
-  it("runs independent searches side by side, four at a time at most", async () => {
+  it("runs independent searches side by side, eight at a time at most", async () => {
     const slow = slowSearch();
     const r = await run(europe.searches, { search: slow.search });
-    expect(slow.peak()).toBe(4);
+    expect(slow.peak()).toBe(8);
     expect(r.usable.length).toBeGreaterThan(0);
   });
 
   it("gives the same result and order as one at a time", async () => {
     const one = await run(europe.searches, { search: slowSearch().search, concurrency: 1 });
-    const four = await run(europe.searches, { search: slowSearch().search });
-    expect(four.usable.map((p) => p.id)).toEqual(one.usable.map((p) => p.id));
-    expect(four.paidCalls).toBe(one.paidCalls);
+    const eight = await run(europe.searches, { search: slowSearch().search });
+    expect(eight.usable.map((p) => p.id)).toEqual(one.usable.map((p) => p.id));
+    expect(eight.paidCalls).toBe(one.paidCalls);
   });
 
   for (const cap of [1, 2, 3, 5, 7, 9]) {

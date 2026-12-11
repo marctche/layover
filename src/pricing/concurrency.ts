@@ -2,7 +2,7 @@
 // side by side, a few at a time, so a trip no longer waits on them one by one.
 
 /** How many provider calls run at once. */
-export const PROVIDER_CONCURRENCY = 4;
+export const PROVIDER_CONCURRENCY = 8;
 
 /** Runs `fn` over `items`, at most `limit` at a time. Results keep the order of `items`. */
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
