@@ -11,7 +11,7 @@ import { labNote, routeSummary } from "@/domain/narrate";
 import { money } from "@/domain/money/money";
 import type { PriceSource, TripInput } from "@/domain/trip/types";
 import { requireMember, requireUser } from "./access";
-import { CITY_COSTS_PROVIDER, buildEngineInput, type EngineInputIssue } from "./engine-input";
+import { buildEngineInput, type EngineInputIssue } from "./engine-input";
 import { ServiceError } from "./errors";
 import { labAskInput, parseInput, tripScopedInput } from "./schemas";
 import { loadEngineSnapshot } from "./scenarios";
@@ -178,7 +178,7 @@ async function loadForViewer(store: Services, tripId: string, viewerId: string, 
   const live = [...input.legs.map((l) => l.pricePerPerson), ...(input.longHaulFares ?? []).map((f) => f.pricePerPerson)];
   const fetched = live.filter((q) => q.source === "live" && q.fetchedAt).map((q) => q.fetchedAt as string).sort();
   const hasSyntheticQuote = live.some((q) => q.source === "synthetic");
-  const lodgingEntered = input.cityCosts.some((c) => c.lodgingPerPersonPerNight.provider !== CITY_COSTS_PROVIDER);
+  const lodgingEntered = input.cityCosts.some((c) => c.lodgingPerPersonPerNight.source !== "synthetic");
   return { ok: true, loaded: { input, hideSyntheticSource: !lodgingEntered && !hasSyntheticQuote, hasBudget, oldestQuoteAt: fetched[0] ?? null, nameOf, countryOf, loveIt } };
 }
 
@@ -276,7 +276,7 @@ export async function getRoutesView(store: Services, raw: unknown, now: Date = n
     const diff = i === 0 ? null : diffRoutes(plans[0]!, plans[i]!, viewerId);
     v.summary = routeSummary({ diff, nameOf: l.nameOf, currency: l.input.currency, loveIt: v.loveIt, travelMinutes: v.travelMinutes, costMinor: v.cost.total });
   });
-  const lodgingIncluded = l.input.cityCosts.some((c) => c.lodgingPerPersonPerNight.provider !== CITY_COSTS_PROVIDER);
+  const lodgingIncluded = l.input.cityCosts.some((c) => c.lodgingPerPersonPerNight.source !== "synthetic");
   return {
     chrome,
     availability: { state: "ready", routes: views, lodgingIncluded, oldestQuoteAt: l.oldestQuoteAt, hasBudget: l.hasBudget, currency: l.input.currency },

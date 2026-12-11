@@ -213,7 +213,7 @@ describe("caches", () => {
 
   it("upserts the daily-spend entry on city and year", async () => {
     const { db, calls } = fakeDb({ data: null, error: null });
-    await createPricingStore(db).putDailySpend({ cityKey: "jp-tokyo", year: 2027, currency: "USD", lowMinor: 1, midMinor: 2, highMinor: 3, source: "estimate", provider: null, expiresAt: null });
+    await createPricingStore(db).putDailySpend({ cityKey: "jp-tokyo", year: 2027, currency: "USD", lowMinor: 1, midMinor: 2, highMinor: 3, source: "estimate", provider: null, expiresAt: null, sources: ["https://example.com"], model: "m" });
     expect(calls[0]!).toMatchObject({ op: "upsert", options: { onConflict: "city_key,year" } });
   });
 

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { createServerDb } from "@/db/server";
 import { isBudgetBand } from "@/domain/budget/bands";
 import { ServiceError } from "./errors";
+import { createPricingStore, type PricingStore } from "./pricing-store";
+import type { Services } from "./workspace";
 import type {
   AnswerZone,
   AuthGateway,
@@ -196,8 +198,11 @@ const toScenario = (r: Row): ScenarioRow => ({
 });
 const SCENARIO_COLUMNS = "id, engine_version, input_hash, ok, created_by, created_at, result";
 
-export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore & WorkspaceStore {
+export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts"> {
+  const pricing = createPricingStore(db);
   return {
+    listCityCosts: (tripId) => pricing.listCityCosts(tripId),
+
     async currentUserId() {
       // getUser asks the auth server to validate the token, unlike reading the cookie.
       const { data, error } = await db.auth.getUser();
@@ -817,7 +822,7 @@ export function createAuthGateway(db: SupabaseClient): AuthGateway {
 }
 
 /** Store and auth gateway bound to the current request's session cookie. */
-export async function createRequestServices(): Promise<{ store: Store & PlanningStore & WorkspaceStore; auth: AuthGateway }> {
+export async function createRequestServices(): Promise<{ store: Services; auth: AuthGateway }> {
   const db = await createServerDb();
   return { store: createSupabaseStore(db), auth: createAuthGateway(db) };
 }

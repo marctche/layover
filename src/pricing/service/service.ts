@@ -1,0 +1,248 @@
+// The trip-pricing service: given a trip and a reason, plan every paid call, skip what the cache
+// already holds, stop at the caps, run the providers, and write live quotes and city costs.
+// Server only, run with the secret key. Providers and the store are injected.
+//
+// Rules the code below keeps:
+//   - a part that fails (flights, one city's lodging, one city's daily spend) is marked missing and
+//     the rest carries on; nothing is ever stored as zero.
+//   - this module only inserts machine rows. It has no way to delete or edit a manual row.
+//   - every paid call (a SerpApi search or a Claude request) counts toward the per-trip cap and the
+//     global daily cap; a cached answer is free.
+import { planSearches } from "@/domain/planner/plan";
+import { money } from "@/domain/money/money";
+import type { NewLiveQuote, NewPricedCityCost } from "@/server/pricing-store";
+import { buildHotelParams, priceCityHotels } from "../hotels/hotels";
+import { runPlan } from "../run";
+import type { Priced } from "../serpapi";
+import { cacheKey, type SearchCache } from "../serpapi/cache";
+import type { SearchParams } from "../serpapi/client";
+import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress, StayDates } from "./types";
+
+export const FLIGHTS_PROVIDER = "serpapi_google_flights";
+export const HOTELS_PROVIDER = "serpapi_google_hotels";
+export const DAILY_SPEND_PROVIDER = "claude_web_search";
+/** A quote stays fresh this long after the provider answered, so one missed refresh still counts as fresh. */
+export const QUOTE_TTL_MS = 36 * 3600 * 1000;
+/** A cached SerpApi response is reused for this long. */
+export const PROVIDER_CACHE_MS = 24 * 3600 * 1000;
+
+const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+const plus = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+
+function toLiveQuote(p: Priced, homeId: string, currency: string): NewLiveQuote {
+  const base = { amountMinor: p.price.amountMinor, currency, provider: FLIGHTS_PROVIDER, fetchedAt: p.provenance.fetchedAt, expiresAt: plus(p.provenance.fetchedAt, QUOTE_TTL_MS), sourceUrl: p.provenance.url ?? null };
+  const end = (id: string) => (id === homeId ? null : id);
+  if (p.kind === "one_way") {
+    return { ...base, kind: "leg", fromDestinationId: end(p.leg.from), toDestinationId: end(p.leg.to), returnFromDestinationId: null, originAirport: p.originAirport, destinationAirport: p.destinationAirport, durationMinutes: p.leg.durationMinutes, returnMinutes: null };
+  }
+  return { ...base, kind: "long_haul_fare", fromDestinationId: null, toDestinationId: p.fare.outboundTo, returnFromDestinationId: p.fare.returnFrom, originAirport: p.outboundOriginAirport, destinationAirport: p.returnDestinationAirport, durationMinutes: p.fare.outboundMinutes, returnMinutes: p.fare.returnMinutes };
+}
+
+export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise<PricingOutcome> {
+  const now = deps.now ?? (() => new Date());
+  const trip = await deps.loadTrip(req.tripId);
+  if (!trip) throw new Error(`Trip ${req.tripId} cannot be priced: not found or not plannable`);
+  const { store } = deps;
+
+  const run = await store.createPricingRun({ tripId: req.tripId, reason: req.reason, requestedBy: req.requestedBy });
+  await store.updatePricingRun(run.id, { status: "running", startedAt: now().toISOString() });
+
+  const usedElsewhere = await store.searchesUsedSince(startOfUtcDay(now()));
+  let used = 0;
+  const remaining = () => Math.max(0, Math.min(deps.caps.perTrip - used, deps.caps.globalDaily - usedElsewhere - used));
+
+  const progress: RunProgress = {
+    cities: Object.fromEntries(trip.planner.cities.map((c) => [c.id, { lodging: "pending", dailySpend: "pending", notes: [] } satisfies CityProgress])),
+    flights: { priced: 0, missing: 0, notRun: 0 },
+    notRun: [],
+    missing: [],
+  };
+  const save = (extra: { status?: "succeeded" | "partial" | "failed"; error?: string; finishedAt?: string } = {}) =>
+    store.updatePricingRun(run.id, { searchesUsed: used, progress: structuredClone(progress), ...extra });
+
+  try {
+    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now);
+    await save();
+    const stays = await deps.mostWantedStays(req.tripId).catch(() => null);
+    for (const city of trip.planner.cities) {
+      const state = progress.cities[city.id] as CityProgress;
+      state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, remaining, () => (used += 1), now);
+      await save();
+      state.dailySpend = await priceDailySpend(deps, trip, city.id, state, remaining, () => (used += 1), now);
+      await save();
+    }
+  } catch (err) {
+    const error = (err instanceof Error ? err.message : "unexpected error").slice(0, 500);
+    await save({ status: "failed", error, finishedAt: now().toISOString() });
+    return { runId: run.id, status: "failed", searchesUsed: used, progress };
+  }
+
+  const parts = Object.values(progress.cities).flatMap((c) => [c.lodging, c.dailySpend]);
+  const anyPriced = progress.flights.priced > 0 || parts.includes("priced");
+  const allDone = progress.flights.missing === 0 && progress.flights.notRun === 0 && parts.every((p) => p === "priced");
+  const status = !anyPriced ? "failed" : allDone ? "succeeded" : "partial";
+  await save({ status, finishedAt: now().toISOString() });
+  return { runId: run.id, status, searchesUsed: used, progress };
+}
+
+async function priceFlights(
+  deps: PricingDeps,
+  trip: PricingTrip,
+  progress: RunProgress,
+  remaining: () => number,
+  spend: (n: number) => void,
+  now: () => Date,
+): Promise<void> {
+  const flightMissing = (id: string, reason: string, detail: string) => {
+    progress.flights.missing++;
+    progress.missing.push({ id, kind: "flights", reason, detail });
+  };
+  const plan = planSearches(trip.planner);
+  if (!plan.ok) {
+    flightMissing("plan", "plan_rejected", plan.errors.map((e) => e.message).join("; ").slice(0, 300));
+    return;
+  }
+  const cache: SearchCache = {
+    get: async (params) => deps.store.getProviderResponse(cacheKey(params), now()),
+    put: async (params, entry) => {
+      await deps.store.putProviderResponse(cacheKey(params), entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
+    },
+  };
+  try {
+    const result = await runPlan(plan.searches, { input: trip.planner, maxSearches: remaining(), search: deps.search, cache, currency: trip.currency });
+    spend(result.paidCalls);
+    await deps.store.insertLiveQuotes(trip.tripId, result.usable.map((p) => toLiveQuote(p, trip.planner.home.id, trip.currency)));
+    progress.flights.priced = result.usable.length;
+    progress.flights.notRun = result.notRun.length;
+    progress.notRun.push(...result.notRun.map((n) => ({ id: n.id, kind: n.kind, reason: n.reason })));
+    for (const m of [...result.missing, ...result.held.map((h) => ({ id: h.id, kind: h.kind, reason: "held" as const, detail: h.flags.map((f) => f.code).join(", ") }))]) {
+      flightMissing(m.id, m.reason, m.detail);
+    }
+  } catch {
+    flightMissing("flights", "provider_error", "the flights run failed");
+  }
+}
+
+async function priceLodging(
+  deps: PricingDeps,
+  trip: PricingTrip,
+  cityId: string,
+  stay: StayDates | null,
+  state: CityProgress,
+  remaining: () => number,
+  spend: () => void,
+  now: () => Date,
+): Promise<PartState> {
+  if (!stay) {
+    state.notes.push("no route gave stay dates for this city");
+    return "missing";
+  }
+  const place = trip.places[cityId];
+  if (!place) return "missing";
+  const query = { cityId, query: `Hotels in ${place.label}`, checkIn: stay.checkIn, checkOut: stay.checkOut, currency: trip.currency };
+  const params: SearchParams = buildHotelParams(query);
+  const key = cacheKey(params);
+  const hit = await deps.store.getProviderResponse(key, now());
+  if (!hit && remaining() < 1) {
+    state.notes.push("search cap reached before this city's hotels");
+    return "not_run";
+  }
+  let fetched: { text: string; fetchedAt: string } | null = hit;
+  const result = await priceCityHotels(query, {
+    search: async (p) => {
+      if (fetched) return fetched;
+      spend();
+      fetched = await deps.search(p);
+      return fetched;
+    },
+  });
+  if (!result.ok) {
+    state.notes.push(`hotels: ${result.reason}`);
+    return "missing";
+  }
+  if (!hit && fetched) {
+    // Only a usable answer is cached, so a provider error is retried next time.
+    const entry = fetched as { text: string; fetchedAt: string };
+    await deps.store.putProviderResponse(key, entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
+  }
+  const t = result.perPersonPerNight;
+  const row: NewPricedCityCost = {
+    destinationId: cityId,
+    category: "lodging",
+    lowMinor: t.budget.amountMinor,
+    midMinor: t.mid.amountMinor,
+    highMinor: t.comfort.amountMinor,
+    currency: trip.currency,
+    source: "live",
+    provider: HOTELS_PROVIDER,
+    pricedCheckIn: result.checkIn,
+    pricedCheckOut: result.checkOut,
+    fxRate: null,
+    fxDate: null,
+    expiresAt: plus(result.fetchedAt, QUOTE_TTL_MS),
+    sourceUrl: result.url ?? null,
+    fetchedAt: result.fetchedAt,
+  };
+  await deps.store.insertPricedCityCosts(trip.tripId, [row]);
+  if (result.thin) state.lodgingThin = true;
+  return "priced";
+}
+
+async function priceDailySpend(
+  deps: PricingDeps,
+  trip: PricingTrip,
+  cityId: string,
+  state: CityProgress,
+  remaining: () => number,
+  spend: () => void,
+  now: () => Date,
+): Promise<PartState> {
+  const place = trip.places[cityId];
+  if (!place) return "missing";
+  const year = Number(trip.planner.startDate.slice(0, 4));
+  const cached = await deps.store.getDailySpend(place.key, year);
+  if (!cached && remaining() < 1) {
+    state.notes.push("search cap reached before this city's daily spend");
+    return "not_run";
+  }
+
+  let amounts: { currency: string; low: number; mid: number; high: number; fetchedAt: string };
+  if (cached) {
+    amounts = { currency: cached.currency, low: cached.lowMinor, mid: cached.midMinor, high: cached.highMinor, fetchedAt: cached.fetchedAt };
+  } else {
+    const res = await deps.dailySpend.estimate({ city: place.label, year });
+    // A request that was answered from the provider's own cache cost nothing.
+    if (res.status !== "ok" || !res.cached) spend();
+    if (res.status !== "ok") {
+      state.notes.push(`daily spend: ${res.reason}`);
+      return "missing";
+    }
+    const e = res.estimate;
+    // The service is the one writer of the shared per-city, per-year cache; the provider's own cache is a no-op.
+    if (!res.cached) {
+      await deps.store.putDailySpend({ cityKey: place.key, year, currency: e.currency, lowMinor: e.low, midMinor: e.typical, highMinor: e.high, source: "estimate", provider: DAILY_SPEND_PROVIDER, expiresAt: null, sources: e.sources, model: e.model });
+    }
+    amounts = { currency: e.currency, low: e.low, mid: e.typical, high: e.high, fetchedAt: e.fetchedAt };
+  }
+
+  let low = amounts.low;
+  let mid = amounts.mid;
+  let high = amounts.high;
+  let fxRate: number | null = null;
+  let fxDate: string | null = null;
+  if (amounts.currency !== trip.currency) {
+    try {
+      const [l, m, h] = await Promise.all([amounts.low, amounts.mid, amounts.high].map((x) => deps.fx.convert(money(x, amounts.currency), trip.currency)) as [Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>, Promise<Awaited<ReturnType<typeof deps.fx.convert>>>]);
+      [low, mid, high] = [l.money.amountMinor, m.money.amountMinor, h.money.amountMinor];
+      fxRate = m.rate;
+      fxDate = m.rateDate;
+    } catch {
+      state.notes.push("daily spend: currency conversion unavailable");
+      return "missing";
+    }
+  }
+  await deps.store.insertPricedCityCosts(trip.tripId, [
+    { destinationId: cityId, category: "daily_spend", lowMinor: low, midMinor: mid, highMinor: high, currency: trip.currency, source: "estimate", provider: DAILY_SPEND_PROVIDER, pricedCheckIn: null, pricedCheckOut: null, fxRate, fxDate, expiresAt: null, fetchedAt: now().toISOString() },
+  ]);
+  return "priced";
+}

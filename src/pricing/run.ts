@@ -77,7 +77,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
 
   /** Cached responses are free; a paid call must fit under the limit (checked by the caller). */
   async function fetchVerified(search: PlannedSearch, params: SearchParams, legIndex: number): Promise<Fetched & { cached: boolean }> {
-    const hit = deps.cache?.get(params) ?? null;
+    const hit = (await deps.cache?.get(params)) ?? null;
     let entry = hit;
     if (hit) {
       result.cachedCalls++;
@@ -91,7 +91,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       }
     }
     const raw = parse((entry as { text: string }).text);
-    if (!hit && raw !== null && !hasProviderError(raw)) deps.cache?.put(params, entry as { text: string; fetchedAt: string });
+    if (!hit && raw !== null && !hasProviderError(raw)) await deps.cache?.put(params, entry as { text: string; fetchedAt: string });
     const request = requestFromPlan(search, legIndex, currency, ADULTS);
     const verified = verifySearchResponse(raw, request, (entry as { fetchedAt: string }).fetchedAt);
     return { ok: true, search: verified, cached: hit !== null };
@@ -113,7 +113,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     const isJaw = search.kind === "open_jaw";
     const firstParams = buildSearchParams({ kind: isJaw ? "multi_city" : "one_way", legs: search.legs, currency });
     const needed = isJaw ? OPEN_JAW_CALLS : 1;
-    if (!deps.cache?.get(firstParams) && remaining() < needed) {
+    if (!(await deps.cache?.get(firstParams)) && remaining() < needed) {
       stopAt(index, `search limit ${deps.maxSearches} reached: needs ${needed}, ${remaining()} remaining`);
       break;
     }
@@ -144,7 +144,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       continue;
     }
     const backParams = buildSearchParams({ kind: "multi_city", legs: search.legs, departureToken: outbound.departureToken, currency });
-    if (!deps.cache?.get(backParams) && remaining() < 1) {
+    if (!(await deps.cache?.get(backParams)) && remaining() < 1) {
       stopAt(index, `search limit ${deps.maxSearches} reached: the return call needs 1, 0 remaining`);
       break;
     }

@@ -90,14 +90,14 @@ async function world(opts: { rank?: boolean; prices?: boolean } = {}) {
       quotes.push(quote({ fromDestinationId: b, toDestinationId: a, durationMinutes: minutes, amountMinor: minor }));
     }
   }
-  // Placeholder zero costs (still the "not-entered" provider) keep these tests about routes, not prices.
-  // Real stored costs are covered by engine-input.test.ts; #35 wires the pricing service in.
+  // Stored live city costs, as the pricing service writes them (mid tier feeds the engine).
   for (const id of [tokyo, osaka, seoul]) {
-    for (const category of ["lodging", "daily_spend"] as const) {
+    for (const [category, low, mid, high] of [["lodging", 6_000, 9_000, 14_000], ["daily_spend", 4_000, 6_000, 9_000]] as const) {
       db.data(tripId).cityCosts.push({
-        id: randomUUID(), destinationId: id, category, lowMinor: 0, midMinor: 0, highMinor: 0, currency: "USD",
-        source: "synthetic", provider: "not-entered", scope: "shared", pricedCheckIn: null, pricedCheckOut: null,
-        fxRate: null, fxDate: null, fetchedAt: "2026-11-28T00:00:00Z", expiresAt: null, createdBy: null,
+        id: randomUUID(), destinationId: id, category, lowMinor: low, midMinor: mid, highMinor: high, currency: "USD",
+        source: category === "lodging" ? "live" : "estimate", provider: category === "lodging" ? "serpapi_google_hotels" : "claude_web_search",
+        scope: "shared", pricedCheckIn: null, pricedCheckOut: null, fxRate: null, fxDate: null,
+        fetchedAt: "2026-11-28T00:00:00Z", expiresAt: null, createdBy: null,
       });
     }
   }
@@ -160,14 +160,14 @@ describe("getRoutesView routes", () => {
     const v = await ready(getRoutesView(A, { tripId }, NOW));
     expect(v.routes.length).toBeGreaterThan(0);
     expect(v.routes[0]!.labels).toContain("most_wanted");
-    expect(v.lodgingIncluded).toBe(false);
+    expect(v.lodgingIncluded).toBe(true);
     expect(v.oldestQuoteAt).toBe("2026-11-28T00:00:00Z");
     for (const r of v.routes) {
       expect(r.startDate >= "2027-04-06" && r.endDate <= "2027-04-24").toBe(true);
       expect(r.cost.total).toBe(r.cost.international + r.cost.intercity + r.cost.lodging + r.cost.daily);
       expect(r.stops.map((s) => s.name)).toContain("Tokyo");
       expect(r.legs).toHaveLength(r.stops.length - 1);
-      expect(r.sources).toEqual(["live"]);
+      expect(r.sources).toEqual(["live", "estimate"]);
       expect(r.summary.length).toBeGreaterThan(0);
       expect(r.budget).toBeNull();
     }
