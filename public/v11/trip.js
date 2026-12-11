@@ -90,12 +90,12 @@
   }
 
   /* ---------- small builders ---------- */
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]; }); }
   function role(p) { return p.coordinator ? 'Coordinator' : p.id === T.viewer ? 'You' : ''; }
   function avatar(pid, cls, tip) {
     var p = T.person(pid);
     return '<span class="avatar' + (cls ? ' ' + cls : '') + '" style="--h:' + p.hue + '"' +
-      (tip ? ' data-tip="' + esc(tip) + '"' : '') + ' aria-hidden="true">' + p.name.charAt(0) + '</span>';
+      (tip ? ' data-tip="' + esc(tip) + '"' : '') + ' aria-hidden="true">' + esc(p.name.charAt(0)) + '</span>';
   }
   function personTip(p) {
     var r = role(p), n = T.progress(p.id);
@@ -131,7 +131,7 @@
     if (!pend.length) return '';
     return '<div class="ans__wait"><span class="stack">' + pend.map(function (id) {
       return avatar(id, 'avatar--wait', T.person(id).name + ' has not answered');
-    }).join('') + '</span>Waiting on ' + T.names(pend, true) + '</div>';
+    }).join('') + '</span>Waiting on ' + esc(T.names(pend, true)) + '</div>';
   }
   function answers(c) { return '<div class="ans"><div class="ans__line">' + splitBar(c) + legend(c) + '</div>' + waiting(c) + '</div>'; }
   function you(c, withPrefix) {
@@ -148,9 +148,9 @@
   function rankButton(c, extra) {
     if (T.isLive) {
       if (!rankOpen() || T.live.toRank.indexOf(c.code) < 0) return '';
-      return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="' + rankHref() + '" data-rank-go="1">Rank<span class="sr"> ' + c.name + '</span></a>';
+      return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="' + rankHref() + '" data-rank-go="1">Rank<span class="sr"> ' + esc(c.name) + '</span></a>';
     }
-    return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + c.name + '</span></a>';
+    return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + esc(c.name) + '</span></a>';
   }
   /* Live: ranking exists only while the trip is in the rank stage. After that (skip-voting trips start past it) there is no Rank button, card, menu item or link. */
   function rankOpen() { return !T.isLive || T.live.stage === 'rank_cities'; }
@@ -159,7 +159,7 @@
   /* ---------- hero: crew, next step, meters ---------- */
   $('#crew-mini').innerHTML = T.people.map(function (p) {
     var r = role(p);
-    return '<li>' + avatar(p.id, 'avatar--sm', personTip(p)) + '<span class="crew-mini__name">' + p.name + '</span>' +
+    return '<li>' + avatar(p.id, 'avatar--sm', personTip(p)) + '<span class="crew-mini__name">' + esc(p.name) + '</span>' +
       (r ? '<span class="crew-mini__role">' + r + '</span>' : '') + '</li>';
   }).join('');
 
@@ -201,7 +201,7 @@
     nextStack.classList.toggle('is-stacked', stacked);
     nextStack.innerHTML = deckGroups.map(function (g, i) {
       var n = g.items.length, rows = g.items.map(function (it) {
-        return '<li><span>' + it.name + '</span><span class="code">' + it.code + '</span><span class="from">from ' + it.by + '</span></li>';
+        return '<li><span>' + esc(it.name) + '</span><span class="code">' + esc(it.code) + '</span><span class="from">from ' + esc(it.by) + '</span></li>';
       });
       while (rows.length < maxRows) rows.push('<li class="is-blank" aria-hidden="true"></li>');
       var hid = 'next-h-' + i;
@@ -214,8 +214,8 @@
           '<h2 id="' + hid + '">' + n + ' ' + (T.isLive ? '' : 'new ') + (n === 1 ? 'city' : 'cities') + ' to ' + (T.isLive ? 'rank' : 'rate') + '</h2>' +
           '<ul class="postcard__list">' + rows.join('') + '</ul>' +
           (T.isLive
-            ? '<a class="btn btn--primary" href="' + rankHref() + '" data-rank-go="1">Rank ' + (n === 1 ? g.items[0].name : 'cities') + icon('arrow') + '</a>'
-            : '<a class="btn btn--primary" href="#rate" data-demo="rating ' + g.country + ' cities">Rate ' + (n === 1 ? g.items[0].name : 'cities') + icon('arrow') + '</a>') +
+            ? '<a class="btn btn--primary" href="' + rankHref() + '" data-rank-go="1">Rank ' + (n === 1 ? esc(g.items[0].name) : 'cities') + icon('arrow') + '</a>'
+            : '<a class="btn btn--primary" href="#rate" data-demo="rating ' + esc(g.country) + ' cities">Rate ' + (n === 1 ? esc(g.items[0].name) : 'cities') + icon('arrow') + '</a>') +
         '</div>' +
         '<div class="postcard__addr" aria-hidden="true">' +
           '<span class="stamp">' + stampSVG(g.cc) + '</span>' +
@@ -278,18 +278,18 @@
     return '<section class="cgroup" id="country-' + co.cc + '" aria-labelledby="' + hid + '">' +
       '<header class="cgroup__head">' +
       stamp(co.cc, 'stamp--sm') +
-      '<h3 class="cgroup__name" id="' + hid + '">' + co.name + '</h3>' +
+      '<h3 class="cgroup__name" id="' + hid + '">' + esc(co.name) + '</h3>' +
       '<span class="cgroup__count">' + n + (n > 1 ? ' cities' : ' city') + '</span>' +
       '</header>' +
       '<ul class="crows" aria-labelledby="' + hid + '">' +
       co.cities.map(function (id) {
         var c = T.city(id);
         return '<li class="crow" id="city-' + id + '" data-city="' + id + '">' +
-          '<div class="city"><a class="city__name city__link" href="#city-page-' + id + '" data-city-open="' + id + '">' + c.name + '</a><span class="code">' + c.code + '</span></div>' +
+          '<div class="city"><a class="city__name city__link" href="#city-page-' + id + '" data-city-open="' + id + '">' + esc(c.name) + '</a><span class="code">' + c.code + '</span></div>' +
           '<div>' + badge(c) + '</div>' +
           '<div>' + answers(c) + '</div>' +
           '<div>' + you(c, true) + '</div>' +
-          '<button class="icon-btn more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="row-menu" aria-label="More actions for ' + c.name + '" data-row="' + id + '">' + icon('more') + '</button>' +
+          '<button class="icon-btn more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="row-menu" aria-label="More actions for ' + esc(c.name) + '" data-row="' + id + '">' + icon('more') + '</button>' +
           '</li>';
       }).join('') +
       '</ul></section>';
@@ -301,9 +301,9 @@
   $('#pc-grid').innerHTML = ordered.map(function (o) {
     var c = T.city(o.id), sug = T.isSuggested(c), mine = c.answers[T.viewer];
     return '<li class="pc" id="pc-' + o.id + '" data-pc="' + o.id + '">' +
-      '<div class="pc__pic"><div class="pc__map" data-crop="' + o.id + '" data-label="Dot map around ' + c.name + '"></div>' +
+      '<div class="pc__pic"><div class="pc__map" data-crop="' + o.id + '" data-label="Dot map around ' + esc(c.name) + '"></div>' +
       stamp(c.cc, 'stamp--pc pc__stamp') +
-      '<h3 class="pc__name"><a class="pc__open" href="#city-page-' + o.id + '" data-city-open="' + o.id + '">' + c.name + '<span class="sr"> city page</span></a></h3></div>' +
+      '<h3 class="pc__name"><a class="pc__open" href="#city-page-' + o.id + '" data-city-open="' + o.id + '">' + esc(c.name) + '<span class="sr"> city page</span></a></h3></div>' +
       '<div class="pc__body">' +
       '<span class="pc__status' + (sug ? ' acc' : '') + '">' + T.stateLabel(c) + '</span>' +
       '<span class="pc__meta"><span>' + o.country + '</span><span class="code">' + c.code + '</span></span>' +
@@ -993,7 +993,7 @@
     '<span>' + esc(T.name) + '<small>' + (T.isLive && !T.startISO ? 'Dates open' : T.range() + ', ' + T.year) + '</small></span>' + icon('check', 'menu__check') + '</a>' +
     T.otherTrips.map(function (t) {
       return '<a class="menu__item menu__item--trip" role="menuitemradio" aria-checked="false" tabindex="-1" href="' + (t.href || '#trip') + '"' + (t.href ? '' : ' data-demo="' + esc(t.name) + '"') + '>' + icon('map') +
-        '<span>' + t.name + '<small>' + t.when + '</small></span></a>';
+        '<span>' + esc(t.name) + '<small>' + esc(t.when) + '</small></span></a>';
     }).join('') +
     '<div class="menu__sep" role="separator"></div>' +
     '<a class="menu__item" role="menuitem" tabindex="-1" href="' + LURL('home', 'home.html') + '">' + icon('grid') + 'All trips</a>';
@@ -1010,8 +1010,8 @@
   function renderNotes() {
     $('#notes').innerHTML = !T.notifications.length ? '<li class="note-empty">No price changes yet</li>' : T.notifications.map(function (n, i) {
       return '<li><a class="note' + (n.unread ? ' is-unread' : '') + '" href="#city-' + n.city + '" data-note="' + i + '">' +
-        avatar(n.who) + '<span><span class="note__text">' + (n.unread ? '<span class="sr">New: </span>' : '') + n.text + '</span>' +
-        '<span class="note__when">' + n.when + '</span></span><span class="note__dot" aria-hidden="true"></span></a></li>';
+        avatar(n.who) + '<span><span class="note__text">' + (n.unread ? '<span class="sr">New: </span>' : '') + esc(n.text) + '</span>' +
+        '<span class="note__when">' + esc(n.when) + '</span></span><span class="note__dot" aria-hidden="true"></span></a></li>';
     }).join('');
     var unread = T.notifications.filter(function (n) { return n.unread; }).length;
     $('#bell-btn .icon-btn__dot').hidden = !unread;

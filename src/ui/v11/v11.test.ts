@@ -192,3 +192,19 @@ describe("invite button in the nav", () => {
     expect(no.script).toBe("");
   });
 });
+
+describe("trip page escapes member-controlled text", () => {
+  const src = readFileSync(join(process.cwd(), "public/v11/trip.js"), "utf8");
+  it("escapes display names, trip names and notification text before innerHTML", () => {
+    expect(src).toContain("esc(p.name)");
+    expect(src).toContain("esc(it.by)");
+    expect(src).toContain("esc(t.name)");
+    expect(src).toContain("esc(n.text)");
+    expect(src).not.toMatch(/crew-mini__name">' \+ p\.name/);
+    expect(src).not.toMatch(/'<span>' \+ t\.name/);
+    expect(src).not.toMatch(/\+ n\.text \+/);
+  });
+  it("esc covers angle brackets, quotes and ampersands", () => {
+    expect(src).toMatch(/function esc\(s\) \{ return String\(s\)\.replace\(\/\[&<>"'\]\/g/);
+  });
+});
