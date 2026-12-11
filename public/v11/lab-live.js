@@ -96,7 +96,7 @@
 
     var extra = $('#lab-extra');
     if (!extra) {
-      extra = doc.createElement('div'); extra.id = 'lab-extra'; extra.className = 'delta-card__leg-note';
+      extra = doc.createElement('div'); extra.id = 'lab-extra'; extra.className = 'delta-card__leg-note delta-card__leg-note--stack';
       $('#new-leg-note').insertAdjacentElement('afterend', extra);
     }
     var lines = [];
@@ -162,6 +162,7 @@
     var root = $('#lab-ask');
     if (!root) {
       root = doc.createElement('section'); root.id = 'lab-ask'; root.className = 'ai-e'; root.setAttribute('aria-label', 'Suggested changes');
+      if (!LAB.askText) root.classList.add('ai-e--chips-open');
       root.innerHTML = '<p class="ai-label">Try a change</p>' +
         (LAB.askText ? '<form id="ask-form" class="ask-form" style="display:flex;gap:8px;margin-bottom:10px"><input id="ask-text" type="text" maxlength="200" autocomplete="off" aria-label="Describe a change" placeholder="Drop Beijing, or add a night in Seoul" style="flex:1;height:36px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--card);color:var(--fg);font:inherit"><button class="btn btn--primary btn--sm" type="submit">Ask</button></form>' : '') +
         '<div class="ai-c__eg ai-e__eg" id="ask-chips"></div><p class="ai-copy" id="ask-note" aria-live="polite"></p>';
