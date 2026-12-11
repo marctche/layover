@@ -2,7 +2,7 @@
 // never a live quote. The model reports USD per room (two people) in three tiers; our code converts
 // to the trip currency (see ../fx). Anything that fails validation is `missing`, never zero.
 import { z } from "zod";
-import { DAILY_SPEND_MAX_SEARCHES, DAILY_SPEND_MODEL, DAILY_SPEND_TIMEOUT_MS, KEY_REJECTED, type SpendClient } from "../daily-spend/claude";
+import { answerText, DAILY_SPEND_MAX_SEARCHES, DAILY_SPEND_MODEL, DAILY_SPEND_TIMEOUT_MS, KEY_REJECTED, type SpendClient } from "../daily-spend/claude";
 import { referenceBand } from "./reference";
 
 export const LODGING_PROVIDER = "claude_lodging_estimate";
@@ -19,6 +19,7 @@ export const MAX_ROOM_USD = 3000;
 /** A high tier more than this many times the low tier is not a believable spread. */
 export const MAX_SPREAD = 12;
 const TIMED_OUT = "timed out";
+const RAW_MAX = 4000;
 
 /** Rates are USD per room per night; a room sleeps two. */
 export interface LodgingEstimate {
@@ -35,13 +36,13 @@ export interface LodgingEstimate {
   fetchedAt: string;
 }
 
-export type LodgingResult = { status: "ok"; estimate: LodgingEstimate } | { status: "missing"; reason: string };
+export type LodgingResult = { status: "ok"; estimate: LodgingEstimate } | { status: "missing"; reason: string; /** Only set when the provider was built with `captureRaw` (the check script); never stored or sent to clients. */ raw?: string };
 
 export interface LodgingProvider {
   estimate(req: { city: string; year: number; month: number }): Promise<LodgingResult>;
 }
 
-const basisLine = z.string().trim().min(1).max(200);
+const basisLine = z.string().trim().min(1).max(300);
 const replySchema = z.object({
   low: z.number().positive().finite(),
   typical: z.number().positive().finite(),
@@ -87,7 +88,7 @@ export function lodgingRatesProblem(low: number, typical: number, high: number, 
   return null;
 }
 
-export function createLodgingProvider(deps: { client: SpendClient; now?: () => Date; timeoutMs?: number }): LodgingProvider {
+export function createLodgingProvider(deps: { client: SpendClient; now?: () => Date; timeoutMs?: number; captureRaw?: boolean }): LodgingProvider {
   const timeoutMs = deps.timeoutMs ?? LODGING_TIMEOUT_MS;
   const now = deps.now ?? (() => new Date());
   const missing = (reason: string): LodgingResult => ({ status: "missing", reason });
@@ -124,13 +125,14 @@ export function createLodgingProvider(deps: { client: SpendClient; now?: () => D
         clearTimeout(timer);
       }
       if (res.stop_reason !== "end_turn") return missing(`Claude stopped with ${res.stop_reason ?? "no reason"}`);
-      const text = [...res.content].reverse().find((b) => b.type === "text" && b.text)?.text;
+      const text = answerText(res.content);
       if (!text) return missing("Claude returned no text");
+      const withRaw = (reason: string): LodgingResult => (deps.captureRaw ? { status: "missing", reason, raw: text.slice(0, RAW_MAX) } : missing(reason));
       const parsed = replySchema.safeParse(extractJson(text));
-      if (!parsed.success) return missing("Claude output failed validation");
+      if (!parsed.success) return withRaw("Claude output failed validation");
       const d = parsed.data;
       const problem = lodgingRatesProblem(d.low, d.typical, d.high, city);
-      if (problem) return missing(problem);
+      if (problem) return withRaw(problem);
       return { status: "ok", estimate: { lowUsd: d.low, typicalUsd: d.typical, highUsd: d.high, basis: d.basis, sources: d.sources, month, model: DAILY_SPEND_MODEL, fetchedAt: now().toISOString() } };
     },
   };

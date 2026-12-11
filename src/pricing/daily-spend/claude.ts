@@ -54,6 +54,20 @@ export interface DailySpendProvider {
   estimate(req: { city: string; year: number }): Promise<DailySpendResult>;
 }
 
+/**
+ * The model's answer from a web-search response. The final answer is split into several text blocks
+ * (one per cited segment), so join, in order, every text block after the last web_search_tool_result;
+ * with no tool result, all text blocks. Earlier text is narration between searches and is dropped.
+ */
+export function answerText(content: ReadonlyArray<{ type: string; text?: string }>): string {
+  const lastResult = content.map((b) => b.type).lastIndexOf("web_search_tool_result");
+  return content
+    .slice(lastResult + 1)
+    .filter((b) => b.type === "text" && b.text)
+    .map((b) => b.text)
+    .join("");
+}
+
 const replySchema = z.object({
   currency: z.string().regex(/^[A-Z]{3}$/),
   low: z.number().positive().finite(),
@@ -132,7 +146,7 @@ export function createDailySpendProvider(deps: {
       }
       if (res.stop_reason !== "end_turn") return missing(`Claude stopped with ${res.stop_reason ?? "no reason"}`);
 
-      const text = [...res.content].reverse().find((b) => b.type === "text" && b.text)?.text;
+      const text = answerText(res.content);
       if (!text) return missing("Claude returned no text");
       const parsed = replySchema.safeParse(extractJson(text));
       if (!parsed.success) return missing("Claude output failed validation");

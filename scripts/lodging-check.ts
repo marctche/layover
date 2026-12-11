@@ -27,9 +27,10 @@ async function main() {
   loadEnvLocal();
   const year = Number(m[1]);
   const month = Number(m[2]);
-  const res = await createLodgingProvider({ client: anthropicClient(process.env.ANTHROPIC_API_KEY ?? "") }).estimate({ city, year, month });
+  const res = await createLodgingProvider({ client: anthropicClient(process.env.ANTHROPIC_API_KEY ?? ""), captureRaw: true }).estimate({ city, year, month });
   if (res.status !== "ok") {
     console.log(`No estimate: ${res.reason}`);
+    if (res.raw) console.log(`What Claude said:\n${res.raw}`);
     return;
   }
   const e = res.estimate;

@@ -110,3 +110,40 @@ describe("lodging provider", () => {
     });
   });
 });
+
+describe("lodging provider with a real web-search response shape", () => {
+  const cite = [{ type: "web_search_result_location", url: "https://www.booking.com/city/jp/tokyo.html", title: "Tokyo", cited_text: "..." }];
+  const multi = (parts: Array<{ text: string; citations?: unknown[] }>) => ({
+    stop_reason: "end_turn",
+    content: [
+      { type: "text", text: "I will search for {current} Tokyo prices." },
+      { type: "server_tool_use", name: "web_search", input: { query: "tokyo hotel prices april" } },
+      { type: "web_search_tool_result", content: [] },
+      { type: "text", text: "Found a {few} pages." },
+      { type: "server_tool_use", name: "web_search", input: { query: "tokyo hostel" } },
+      { type: "web_search_tool_result", content: [] },
+      ...parts.map((p) => ({ type: "text", ...p })),
+    ],
+  });
+  const json = JSON.stringify(GOOD);
+
+  it("joins an answer split across several text blocks and ignores earlier narration", async () => {
+    const a = json.slice(0, 20);
+    const b = json.slice(20, 70);
+    const c = json.slice(70);
+    expect(await run(multi([{ text: a }, { text: b, citations: cite }, { text: c, citations: cite }]))).toMatchObject({ status: "ok", estimate: { lowUsd: 45, typicalUsd: 130, highUsd: 260 } });
+  });
+
+  it("joins a fenced JSON reply split across blocks", async () => {
+    const half = Math.floor(json.length / 2);
+    const r = await run(multi([{ text: "```json\n" + json.slice(0, half) }, { text: json.slice(half), citations: cite }, { text: "\n```" }]));
+    expect(r).toMatchObject({ status: "ok" });
+  });
+
+  it("carries the joined answer as raw only when captureRaw is set", async () => {
+    const response = multi([{ text: '{"low": 1' }, { text: ", oops" }]);
+    expect(await run(response)).toEqual({ status: "missing", reason: "Claude output failed validation" });
+    const withRaw = await createLodgingProvider({ client: fake(response).client, now, captureRaw: true }).estimate(req);
+    expect(withRaw).toEqual({ status: "missing", reason: "Claude output failed validation", raw: '{"low": 1, oops' });
+  });
+});

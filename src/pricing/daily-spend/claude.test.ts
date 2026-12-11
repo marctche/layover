@@ -161,3 +161,32 @@ describe("daily spend timeout", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe("daily spend with a real web-search response shape", () => {
+  const cite = [{ type: "web_search_result_location", url: "https://example.com/tokyo-costs", title: "Tokyo", cited_text: "..." }];
+  const multi = (parts: Array<{ text: string; citations?: unknown[] }>) => ({
+    stop_reason: "end_turn",
+    content: [
+      { type: "text", text: "Searching for {Tokyo} costs." },
+      { type: "server_tool_use", name: "web_search", input: { query: "tokyo daily cost" } },
+      { type: "web_search_tool_result", content: [] },
+      { type: "text", text: "Stray {note}." },
+      { type: "server_tool_use", name: "web_search", input: { query: "tokyo food" } },
+      { type: "web_search_tool_result", content: [] },
+      ...parts.map((p) => ({ type: "text", ...p })),
+    ],
+  });
+  const json = JSON.stringify(GOOD);
+  const go = (response: unknown) => createDailySpendProvider({ client: fakeClient(response).client, cache: memoryCache().cache, now }).estimate(req);
+
+  it("joins an answer split across several text blocks", async () => {
+    const r = await go(multi([{ text: json.slice(0, 15) }, { text: json.slice(15, 60), citations: cite }, { text: json.slice(60), citations: cite }]));
+    expect(r).toMatchObject({ status: "ok", estimate: { currency: "JPY" } });
+  });
+
+  it("joins a fenced JSON reply split across blocks", async () => {
+    const half = Math.floor(json.length / 2);
+    const r = await go(multi([{ text: "```json\n" + json.slice(0, half) }, { text: json.slice(half), citations: cite }, { text: "\n```" }]));
+    expect(r).toMatchObject({ status: "ok" });
+  });
+});
