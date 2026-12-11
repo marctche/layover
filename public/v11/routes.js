@@ -371,6 +371,7 @@
         copy.textContent = LR.routes.map(function (r) { return 'Route ' + r.n + '. ' + r.summary.join(' '); }).join(' ');
         var meta = doc.createElement('p'); meta.className = 'route-note';
         meta.textContent = [LR.oldest, LR.lodgingIncluded ? null : 'Lodging and daily spend are placeholders.', LR.stillPricing.length ? 'Still pricing: ' + LR.stillPricing.join(', ') : null].concat(LR.notes || []).filter(Boolean).join('. ');
+        if (LR.running) meta.textContent = ['Refreshing prices. This page updates when it finishes.', meta.textContent].filter(Boolean).join(' ');
         if (meta.textContent) tr.appendChild(meta);
       } else { tr.hidden = true; tr.style.display = 'none'; }
     }
@@ -382,6 +383,13 @@
     var foot = $('.foot__demo'); if (foot) foot.remove();
     LChrome.initChrome();
     if (ready) { mountLiveMaps(); bindLive(); }
+    /* A pricing run is going: show its progress and reload into the routes when it ends. Nothing here asks to refresh. */
+    if (LR.running) {
+      LChrome.watchPricing(LChrome.tripIdOfPage(), function (view) {
+        var list = $('#pricing-cities');
+        if (list) list.innerHTML = LChrome.pricingRows(view.cities, view.flights === 'pending');
+      });
+    }
   }
 
   if (LR) { initLive(); return; }

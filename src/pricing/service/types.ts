@@ -47,8 +47,6 @@ export interface PricingDeps {
   store: RunStore;
   /** Null when the trip is gone or cannot be planned. */
   loadTrip(tripId: string): Promise<PricingTrip | null>;
-  /** City stay dates on the Most Wanted route, from the flights stored so far. Null when there is no route. */
-  mostWantedStays(tripId: string): Promise<Record<string, StayDates> | null>;
   /** One paid SerpApi call (flights and hotels share it). */
   search(params: SearchParams): Promise<{ text: string; fetchedAt: string }>;
   dailySpend: DailySpendProvider;

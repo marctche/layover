@@ -25,14 +25,14 @@ describe("percentile", () => {
 });
 
 describe("priceCityHotels", () => {
-  it("builds tiers from percentiles of nightly rates, split two per room", async () => {
+  it("builds tiers from percentiles of nightly rates, kept per room", async () => {
     const f = fake(response([300, 100, 500, 200, 400]));
     const r = await priceCityHotels(q, f);
     if (!r.ok) throw new Error("expected ok");
-    // sorted 100..500: p25=200, p50=300, p75=400 per room; /2 per person; cents.
-    expect(r.perPersonPerNight.budget).toEqual({ amountMinor: 10000, currency: "USD" });
-    expect(r.perPersonPerNight.mid).toEqual({ amountMinor: 15000, currency: "USD" });
-    expect(r.perPersonPerNight.comfort).toEqual({ amountMinor: 20000, currency: "USD" });
+    // sorted 100..500: p25=200, p50=300, p75=400 per room, in cents.
+    expect(r.roomPerNight.budget).toEqual({ amountMinor: 20000, currency: "USD" });
+    expect(r.roomPerNight.mid).toEqual({ amountMinor: 30000, currency: "USD" });
+    expect(r.roomPerNight.comfort).toEqual({ amountMinor: 40000, currency: "USD" });
     expect(r.rateCount).toBe(5);
     expect(r.thin).toBe(false);
     expect(r.url).toBe("https://www.google.com/travel/search?q=tokyo");
@@ -55,7 +55,7 @@ describe("priceCityHotels", () => {
 
   it("uses whole units for zero-decimal currencies", async () => {
     const r = await priceCityHotels({ ...q, currency: "JPY" }, fake(response([20000], { search_parameters: { currency: "JPY" } })));
-    expect(r.ok && r.perPersonPerNight.mid).toEqual({ amountMinor: 10000, currency: "JPY" });
+    expect(r.ok && r.roomPerNight.mid).toEqual({ amountMinor: 20000, currency: "JPY" });
   });
 
   it("ignores properties without a usable rate and reports no_rates when none remain", async () => {

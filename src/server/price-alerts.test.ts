@@ -64,7 +64,7 @@ describe("diffCosts thresholds", () => {
 
 function cost(over: Partial<CityCostRow>): CityCostRow {
   return {
-    id: randomUUID(), destinationId: tokyo, category: "lodging", lowMinor: 4000, midMinor: 6000, highMinor: 9000, currency: "USD", source: "live",
+    id: randomUUID(), destinationId: tokyo, category: "lodging", lowMinor: 8000, midMinor: 12000, highMinor: 18000, currency: "USD", source: "live",
     provider: "serpapi_google_hotels", scope: "shared", pricedCheckIn: null, pricedCheckOut: null, fxRate: null, fxDate: null,
     fetchedAt: "2026-11-09T00:00:00Z", expiresAt: "2026-11-30T00:00:00Z", createdBy: null, ...over,
   };
@@ -101,10 +101,10 @@ function trip(cityCosts: CityCostRow[], quotes: QuoteRow[] = flights()): EngineS
     cityCosts,
   };
 }
-/** A refresh adds newer machine rows beside the old ones. */
+/** A refresh adds newer machine rows beside the old ones. Stored lodging is a room rate; with two members each pays half, so the per-person price is `tokyoHotelMid`. */
 const refreshed = (rows: CityCostRow[], tokyoHotelMid: number): CityCostRow[] => [
   ...rows,
-  cost({ destinationId: tokyo, category: "lodging", lowMinor: 6000, midMinor: tokyoHotelMid, highMinor: tokyoHotelMid + 3000, fetchedAt: "2026-11-10T06:00:00Z" }),
+  cost({ destinationId: tokyo, category: "lodging", lowMinor: 12000, midMinor: tokyoHotelMid * 2, highMinor: tokyoHotelMid * 2 + 6000, fetchedAt: "2026-11-10T06:00:00Z" }),
 ];
 
 describe("shielding by the member's own entry", () => {

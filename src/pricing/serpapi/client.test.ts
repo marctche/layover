@@ -4,7 +4,7 @@ import { SerpApiTimeoutError, SerpApiUnbilledError, searchOnce, SERPAPI_TIMEOUT_
 afterEach(() => vi.useRealTimers());
 
 describe("searchOnce timeout", () => {
-  it("gives up after 10 s on a call that never answers, without real waiting", async () => {
+  it("gives up after 15 s on a call that never answers, without real waiting", async () => {
     vi.useFakeTimers();
     let signal: AbortSignal | undefined;
     const fetch = (_url: string, init?: { signal?: AbortSignal }) => {
@@ -12,7 +12,7 @@ describe("searchOnce timeout", () => {
       return new Promise<never>(() => {});
     };
     const pending = searchOnce({ engine: "google_flights" }, { apiKey: "k", fetch });
-    const settled = expect(pending).rejects.toThrow("timed out after 10 s");
+    const settled = expect(pending).rejects.toThrow("timed out after 15 s");
     await vi.advanceTimersByTimeAsync(SERPAPI_TIMEOUT_MS - 1);
     expect(signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

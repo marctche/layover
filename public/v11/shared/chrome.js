@@ -248,7 +248,36 @@
 
   /* Routes and Lab with nothing to show: what is missing, in plain words. Pricing is automatic, so the one action
      offered is the coordinator's Refresh prices (price-alerts.js wires the button); everyone else is told who to ask. */
+  /* While a pricing run is going: its progress, one row per city plus the flights. No refresh is offered. */
+  var PRICING_LABEL = { pending: 'Pricing', priced: 'Priced', missing: 'No price yet', done: 'Done' };
+  function pricingRows(cities, flightsPending) {
+    var row = function (name, state) { return '<li>' + esc(name) + ' <span class="miss__state" data-state="' + state + '">' + (PRICING_LABEL[state] || state) + '</span></li>'; };
+    return cities.map(function (c) { return row(c.name, c.state); }).join('') + row('Flights', flightsPending ? 'pending' : 'done');
+  }
+  /* Polls the run's progress. Calls render(view) while it goes and reloads the page once it ends, so the routes appear by themselves. */
+  function watchPricing(tripId, render) {
+    var busy = false;
+    setInterval(function () {
+      if (busy) return;
+      busy = true;
+      fetch('/api/v11/trips/' + encodeURIComponent(tripId) + '/pricing-progress', { headers: { accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin' })
+        .then(function (r) { if (!r.ok) throw new Error('poll'); return r.json(); })
+        .then(function (view) {
+          if (view.state === 'done') { g.location.reload(); return; }
+          if (render) render(view);
+        })
+        .catch(function () { /* keep trying */ })
+        .then(function () { busy = false; });
+    }, 2000);
+  }
+  function tripIdOfPage() { return g.LAYOVER_URLS && g.LAYOVER_URLS.trip ? decodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()) : ''; }
+
   function emptyHTML(R) {
+    if (R.running) {
+      return '<div class="miss" data-pricing-live><p class="miss__lead">' + esc(R.message || 'Pricing your trip') + '</p>' +
+        '<ul class="miss__progress" id="pricing-cities" aria-live="polite">' + pricingRows(R.progress || [], R.flightsPending) + '</ul>' +
+        '<p class="miss__note">Routes show up here as soon as the prices are in.</p></div>';
+    }
     var T = g.TRIP, coord = T && T.live && T.live.viewerRole === 'coordinator';
     var li = function (t) { return '<li>' + esc(t) + '</li>'; };
     var lines = (R.notes || []).map(li).join('');
@@ -267,6 +296,9 @@
 
   g.LChrome = {
     emptyHTML: emptyHTML,
+    pricingRows: pricingRows,
+    watchPricing: watchPricing,
+    tripIdOfPage: tripIdOfPage,
     icon: icon,
     hydrateIcons: hydrateIcons,
     stamp: stamp,

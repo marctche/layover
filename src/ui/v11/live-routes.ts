@@ -73,8 +73,21 @@ export interface LiveRoute {
   summary: string[];
 }
 
+/** Where a pricing run stands, for the pages that must not ask to refresh while one is going. */
+export interface PricingNow {
+  /** A run is queued or running (and not abandoned). */
+  running: boolean;
+  cities: { name: string; state: "pending" | "priced" | "missing" }[];
+  flights: "pending" | "done";
+}
+
 export interface LiveRoutes {
   state: RoutesAvailability["state"];
+  /** A pricing run is going. The page says so, shows its progress and offers no refresh; it updates itself when the run ends. */
+  running: boolean;
+  /** Progress of the running run, for the first paint. Empty when none is running. */
+  progress: PricingNow["cities"];
+  flightsPending: boolean;
   /** What the page says when there are no routes to show. */
   message: string | null;
   details: string[];
@@ -164,12 +177,26 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
 }
 
 function empty(state: RoutesAvailability["state"], over: Partial<LiveRoutes> = {}): LiveRoutes {
-  return { state, message: null, details: [], gaps: [], notes: [], flightLines: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
+  return { state, running: false, progress: [], flightsPending: false, message: null, details: [], gaps: [], notes: [], flightLines: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
 }
 
 const CATEGORY_TEXT = { lodging: "lodging", daily_spend: "daily spend" } as const;
 
-export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[], run: RunGaps | null = null): LiveRoutes {
+export const PRICING_MESSAGE = "Pricing your trip";
+
+export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[], run: RunGaps | null = null, pricing: PricingNow | null = null): LiveRoutes {
+  const built = buildRoutes(view, live, stillPricing, run);
+  if (!pricing?.running) return built;
+  // A run is going. Without routes the page says what is happening instead of what is missing (the last run's gaps are about to change).
+  const tracking = { running: true, progress: pricing.cities, flightsPending: pricing.flights === "pending" };
+  if (built.state === "no_prices" || built.state === "missing_prices") {
+    return { ...built, ...tracking, message: PRICING_MESSAGE, gaps: [], notes: [], flightLines: [], details: [] };
+  }
+  // Locked, waiting, setup and none are not about prices, so a run does not change what they say.
+  return built.state === "ready" ? { ...built, ...tracking } : built;
+}
+
+function buildRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[], run: RunGaps | null): LiveRoutes {
   const a = view.availability;
   const nameById = new Map(Object.values(live.cities).map((c) => [c.destId, c.name]));
   const nameOf = (id: string) => nameById.get(id) ?? id;

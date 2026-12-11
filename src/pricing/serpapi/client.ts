@@ -59,7 +59,7 @@ export const scrubKey = (text: string, apiKey: string): string =>
   apiKey ? text.split(apiKey).join("[redacted]").split(encodeURIComponent(apiKey)).join("[redacted]") : text;
 
 /** A SerpApi call that has not answered in this long is given up on. */
-export const SERPAPI_TIMEOUT_MS = 10_000;
+export const SERPAPI_TIMEOUT_MS = 15_000;
 
 export const secondsLabel = (ms: number): string => `${ms / 1000} s`;
 

@@ -1,21 +1,20 @@
 // Assembles the trip-pricing service for production: the secret-key store, the trip loader,
 // SerpApi, Claude and the ECB. Entry points (trip creation, the cron route, manual refresh)
-// call `runTripPricing`. The loader and the Most Wanted dates are the only logic here and
+// call `runTripPricing`. The trip loader is the only logic here and
 // are tested; the provider wiring is plain glue and is covered by the real run on one trip.
 import airportsJson from "@/data/airports.json";
 import { createServiceDb } from "@/db/service";
-import { generateRouteOptions } from "@/domain/engine/generate";
 import { haversineKm } from "@/domain/planner/geo";
 import type { PlannerCity, PlannerFixedEvent, PlannerHome, PlannerInput } from "@/domain/planner/types";
 import type { Airport } from "@/domain/airports/search";
 import { createDailySpendProvider, type SpendClient } from "@/pricing/daily-spend/claude";
 import { createFxProvider, type FxTable } from "@/pricing/fx/ecb";
 import { priceTrip } from "@/pricing/service/service";
-import type { Caps, PricingDeps, PricingOutcome, PricingTrip, StayDates } from "@/pricing/service/types";
+import type { Caps, PricingDeps, PricingOutcome, PricingTrip } from "@/pricing/service/types";
 import { searchOnce } from "@/pricing/serpapi/client";
 import { buildEngineInput, hashEngineInput, HOME_ID } from "./engine-input";
 import { withPriceAlerts } from "./price-alerts";
-import { createPricingStore, type CityCostRow, type RunReason } from "./pricing-store";
+import { createPricingStore, type RunReason } from "./pricing-store";
 import { engineResultForHash, loadEngineSnapshot } from "./scenarios";
 import { createSupabaseStore } from "./supabase-store";
 
@@ -83,28 +82,6 @@ export async function loadPricingTrip(store: Loader, tripId: string): Promise<Pr
 }
 
 /**
- * Stay dates of the Most Wanted route on the flights stored so far. A city with no stored cost yet
- * is given a placeholder only so the engine can still order the stops; the placeholder is never saved.
- */
-export async function mostWantedStays(store: Loader, tripId: string, now: Date): Promise<Record<string, StayDates> | null> {
-  const snap = await loadEngineSnapshot(store, tripId);
-  const placeholder = (destinationId: string, category: CityCostRow["category"]): CityCostRow => ({
-    id: `placeholder-${destinationId}-${category}`, destinationId, category, lowMinor: 0, midMinor: 0, highMinor: 0, currency: snap.trip.baseCurrency,
-    source: "synthetic", provider: "date-selection-placeholder", scope: "shared", pricedCheckIn: null, pricedCheckOut: null, fxRate: null, fxDate: null,
-    fetchedAt: now.toISOString(), expiresAt: null, createdBy: null,
-  });
-  const have = new Set(snap.cityCosts.map((c) => `${c.destinationId}:${c.category}`));
-  const extra = snap.destinations.flatMap((d) => (["lodging", "daily_spend"] as const).filter((c) => !have.has(`${d.id}:${c}`)).map((c) => placeholder(d.id, c)));
-  const built = buildEngineInput({ ...snap, cityCosts: [...snap.cityCosts, ...extra] }, now);
-  if (!built.ok) return null;
-  const result = generateRouteOptions(built.input);
-  if (!result.ok) return null;
-  const best = result.alternatives.find((a) => a.labels.includes("most_wanted")) ?? result.alternatives[0];
-  if (!best) return null;
-  return Object.fromEntries(best.route.stops.map((s) => [s.cityId, { checkIn: s.checkIn, checkOut: s.checkOut }]));
-}
-
-/**
  * After a pricing run, computes the group's routes and saves them under the input hash, the same
  * record the Routes page reads, so the trip opens with routes ready. Does nothing while a city still
  * lacks lodging or daily spend (routes stay blocked). Never throws: a failure is logged and the run is unaffected.
@@ -156,7 +133,6 @@ export async function runTripPricing(input: { tripId: string; reason: RunReason;
   const deps: PricingDeps = {
     store: pricing,
     loadTrip: (tripId) => loadPricingTrip(loader, tripId),
-    mostWantedStays: (tripId) => mostWantedStays(loader, tripId, now()),
     search: async (params) => ({ text: await searchOnce(params, { apiKey: serpKey, fetch: (url, init) => fetch(url, init) }), fetchedAt: now().toISOString() }),
     dailySpend: createDailySpendProvider({
       client: anthropicClient(process.env.ANTHROPIC_API_KEY ?? ""),

@@ -148,15 +148,18 @@ export interface RefreshPanel {
   canRefresh: boolean;
   /** Set for the coordinator while the hourly limit holds. */
   availableAt: string | null;
+  /** A pricing run is going. Nobody is offered a refresh meanwhile, and the page shows the progress. */
+  running: boolean;
 }
 
 /** What the trip page shows about refreshing. Only the coordinator is ever offered the button. */
-export function refreshPanel(input: { isCoordinator: boolean; lastPricedAt: string | null; lastManualAt: string | null; now: Date }): RefreshPanel {
+export function refreshPanel(input: { isCoordinator: boolean; lastPricedAt: string | null; lastManualAt: string | null; now: Date; running?: boolean }): RefreshPanel {
   const until = input.lastManualAt ? Date.parse(input.lastManualAt) + MANUAL_REFRESH_COOLDOWN_MS : 0;
   const waiting = until > input.now.getTime();
   return {
     lastPricedAt: input.lastPricedAt,
-    canRefresh: input.isCoordinator && !waiting,
-    availableAt: input.isCoordinator && waiting ? new Date(until).toISOString() : null,
+    canRefresh: input.isCoordinator && !waiting && !input.running,
+    availableAt: input.isCoordinator && waiting && !input.running ? new Date(until).toISOString() : null,
+    running: input.running ?? false,
   };
 }
