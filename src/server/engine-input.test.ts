@@ -102,8 +102,8 @@ function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
   };
 }
 
-const ok = (snap: EngineSnapshot) => {
-  const r = buildEngineInput(snap, NOW);
+const ok = (snap: EngineSnapshot, viewerId?: string) => {
+  const r = buildEngineInput(snap, NOW, viewerId);
   if (!r.ok) throw new Error(JSON.stringify(r.issues));
   return r;
 };
@@ -422,6 +422,15 @@ describe("stored city costs (seam 2)", () => {
     expect(tokyoCosts(snap, alice).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
     expect(tokyoCosts(snap).lodgingPerPersonPerNight.price.amountMinor).toBe(6000);
     expect(tokyoCosts(snap, bob).lodgingPerPersonPerNight.price.amountMinor).toBe(1);
+  });
+
+  it("never prices a route with another member's mine leg quote, or with any when there is no viewer", () => {
+    const bobLeg = quote({ scope: "mine", createdBy: bob, fromDestinationId: tokyo, toDestinationId: seoul, amountMinor: 1 });
+    const snap = snapshot({ quotes: [bobLeg] });
+    const prices = (viewer?: string) => ok(snap, viewer).input.legs.map((l) => l.pricePerPerson.price.amountMinor);
+    expect(prices()).toEqual([]);
+    expect(prices(alice)).toEqual([]);
+    expect(prices(bob)).toEqual([1]);
   });
 
   it("keeps a stale row but flags it", () => {
