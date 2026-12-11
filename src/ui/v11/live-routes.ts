@@ -49,6 +49,7 @@ export interface LiveRoute {
   n: number;
   badge: string;
   badgeClass: "badge--ink" | "badge--secondary";
+  mostWanted: boolean;
   stops: { code: string; destId: string; name: string; nights: number }[];
   legs: LiveLeg[];
   nights: number;
@@ -114,6 +115,7 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
     n,
     badge: BADGE[r.labels[0] ?? "pareto_alternative"],
     badgeClass: r.labels[0] === "most_wanted" ? "badge--ink" : "badge--secondary",
+    mostWanted: r.labels.includes("most_wanted"),
     stops: r.stops.map((s) => ({ code: code(s.cityId), destId: s.cityId, name: s.name, nights: s.nights })),
     legs: r.legs.map((g, i) => {
       const a = r.stops[i]!;
@@ -200,7 +202,8 @@ export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPrici
 
 /** The trip page's headline: the viewer's own figure for the Most Wanted route, from the same data as the Routes page. */
 export function headlineCost(routes: LiveRoutes): { price: string; sources: string } | null {
-  const best = routes.routes[0];
+  // The headline is the Most Wanted route, same pick as the pricing run; first route if none carries the label.
+  const best = routes.routes.find((r) => r.mostWanted) ?? routes.routes[0];
   return best ? { price: best.price, sources: best.sources } : null;
 }
 
