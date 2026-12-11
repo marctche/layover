@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
 import { buildLiveRank, buildLiveTrip, needsRankFirst, rankIsOpen } from "./live";
-import { inviteMarkup, rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
+import { inviteMarkup, rewriteAssets, rewriteLinks, scriptJson, urlsFor, withTitle } from "./page";
 
 describe("page rewriting", () => {
   it("points mockup asset paths at /v11 and leaves absolute urls alone", () => {
@@ -190,5 +190,28 @@ describe("invite button in the nav", () => {
     const no = inviteMarkup(null);
     expect(no.data).toBe("");
     expect(no.script).toBe("");
+  });
+});
+
+describe("trip page escapes member-controlled text", () => {
+  const src = readFileSync(join(process.cwd(), "public/v11/trip.js"), "utf8");
+  it("escapes display names, trip names and notification text before innerHTML", () => {
+    expect(src).toContain("esc(p.name)");
+    expect(src).toContain("esc(it.by)");
+    expect(src).toContain("esc(t.name)");
+    expect(src).toContain("esc(n.text)");
+    expect(src).not.toMatch(/crew-mini__name">' \+ p\.name/);
+    expect(src).not.toMatch(/'<span>' \+ t\.name/);
+    expect(src).not.toMatch(/\+ n\.text \+/);
+  });
+  it("esc covers angle brackets, quotes and ampersands", () => {
+    expect(src).toMatch(/function esc\(s\) \{ return String\(s\)\.replace\(\/\[&<>"'\]\/g/);
+  });
+});
+
+describe("withTitle", () => {
+  it("keeps replacement patterns in a trip name literal", () => {
+    const html = "<head><title>x</title></head><body>SECRET</body>";
+    expect(withTitle(html, "Trip $' and $`")).toBe("<head><title>Trip $' and $`, Layover</title></head><body>SECRET</body>");
   });
 });

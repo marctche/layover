@@ -237,6 +237,8 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
   const legs: Leg[] = [];
   const longHaulFares: LongHaulFare[] = [];
   for (const q of snap.quotes) {
+    // A "mine" quote is private to its author: it prices only that member's own view, never a group route.
+    if (q.scope === "mine" && (viewerId === undefined || q.createdBy !== viewerId)) continue;
     const reason: QuoteExclusionReason | null =
       q.source !== "manual" && newestMachine.get(quoteKey(q)) !== q
         ? "superseded"

@@ -8,6 +8,7 @@
 //   - this module only inserts machine rows. It has no way to delete or edit a manual row.
 //   - every paid call (a SerpApi search or a daily-spend Claude request) counts toward the per-trip cap and the
 //     global daily cap; a cached answer is free.
+import { createHash } from "node:crypto";
 import { planSearches } from "@/domain/planner/plan";
 import { money } from "@/domain/money/money";
 import type { NewLiveQuote, RunReason } from "@/server/pricing-store";
@@ -299,7 +300,9 @@ async function priceLodging(
   return "priced";
 }
 
-const lodgingCacheKey = (cityKey: string, year: number, month: number) => `claude_lodging:v2:${cityKey}:${year}-${String(month).padStart(2, "0")}`;
+// provider_cache keys must be 64 hex characters, so the readable key is hashed.
+export const lodgingCacheKey = (cityKey: string, year: number, month: number) =>
+  createHash("sha256").update(`claude_lodging:v2:${cityKey}:${year}-${String(month).padStart(2, "0")}`).digest("hex");
 
 async function readCachedLodging(deps: PricingDeps, key: string, now: Date, city: string): Promise<LodgingEstimate | null> {
   const hit = await deps.store.getProviderResponse(key, now);

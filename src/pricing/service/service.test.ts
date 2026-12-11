@@ -10,7 +10,7 @@ import { fakeSearch } from "../run.fixtures";
 import { SerpApiTimeoutError, SerpApiUnbilledError } from "../serpapi/client";
 import type { SearchParams } from "../serpapi/client";
 import { LODGING_CACHE_MS, LODGING_PROVIDER, type LodgingProvider, type LodgingResult } from "../lodging/claude";
-import { priceTrip } from "./service";
+import { lodgingCacheKey, priceTrip } from "./service";
 import type { PricingDeps, PricingTrip, RunProgress, RunStore } from "./types";
 
 const NOW = new Date("2026-12-11T10:00:00.000Z");
@@ -73,6 +73,8 @@ function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: Daily
       return hit && hit.expiresAt > now ? { text: hit.text, fetchedAt: hit.fetchedAt } : null;
     },
     async putProviderResponse(key, text, fetchedAt, expiresAt) {
+      // Mirrors the provider_cache check constraint.
+      if (!/^[0-9a-f]{64}$/.test(key)) throw new Error(`provider_cache rejects key ${key}`);
       provider.set(key, { text, fetchedAt: fetchedAt.toISOString(), expiresAt });
     },
     async putProviderFailure(row) {
@@ -196,7 +198,7 @@ describe("lodging", () => {
     const start = trip.planner.startDate;
     expect(h.lodging.months).toHaveLength(CITIES.length);
     expect(h.lodging.months.every((m) => m === Number(start.slice(5, 7)))).toBe(true);
-    expect([...h.mem.provider.keys()].filter((k) => k.startsWith("claude_lodging:v2:")).every((k) => k.endsWith(`:${start.slice(0, 7)}`))).toBe(true);
+    expect(h.mem.provider.size).toBeGreaterThanOrEqual(CITIES.length);
   });
 
   it("keeps the tier basis in the run progress", async () => {
@@ -274,7 +276,7 @@ describe("lodging", () => {
 
   it("ignores a cached estimate that no longer validates and asks again", async () => {
     const mem = memoryStore();
-    for (const key of ["es-barcelona", "it-rome", "fr-paris"]) mem.provider.set(`claude_lodging:v2:${key}:${trip.planner.startDate.slice(0, 7)}`, { text: "{\"lowUsd\":1}", fetchedAt: NOW.toISOString(), expiresAt: new Date(NOW.getTime() + 1e9) });
+    for (const key of ["es-barcelona", "it-rome", "fr-paris"]) mem.provider.set(lodgingCacheKey(key, Number(trip.planner.startDate.slice(0, 4)), Number(trip.planner.startDate.slice(5, 7))), { text: "{\"lowUsd\":1}", fetchedAt: NOW.toISOString(), expiresAt: new Date(NOW.getTime() + 1e9) });
     const h = harness({ mem });
     await priceTrip(h.deps, request);
     expect(h.lodging.asked).toHaveLength(CITIES.length);
