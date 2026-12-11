@@ -183,10 +183,11 @@ describe("page gating", () => {
 
 describe("invite button in the nav", () => {
   it("is added for a viewer who may invite and absent for everyone else", () => {
-    const yes = inviteMarkup(true);
-    expect(yes.data).toContain("window.LAYOVER_INVITE=true");
+    const yes = inviteMarkup({ title: "T</script>", inviter: "Maya", startISO: null, endISO: null, nights: null, countries: [], members: [], airport: null, currency: "CAD" });
+    expect(yes.data).toContain("window.LAYOVER_INVITE={");
+    expect(yes.data).not.toContain("</script>");
     expect(yes.script).toContain("/v11/invite-nav.js");
-    const no = inviteMarkup(false);
+    const no = inviteMarkup(null);
     expect(no.data).toBe("");
     expect(no.script).toBe("");
   });
