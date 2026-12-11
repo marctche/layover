@@ -34,7 +34,7 @@
     S.cities.forEach(function (c) { c.events.forEach(function (e) { out.push({ id: e.id, label: e.label, start: e.start, end: e.end, city: c.name }); }); });
     return out;
   }
-  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
   var DRAFT_KEY = 'layover-v11-setup';
   var saveTimer;
@@ -209,7 +209,7 @@
     var evs = allEvents(), wrap = $('#ev-summary'), box = $('#ev-sum'); wrap.hidden = !evs.length; box.textContent = '';
     evs.forEach(function (e) {
       var r = document.createElement('div'); r.className = 'list-row'; r.setAttribute('role', 'listitem');
-      r.innerHTML = '<span class="list-main"><span class="list-title">' + esc(e.label) + '</span><span class="list-sub">' + e.city + ', ' + UI.fmtEvent(e) + '</span></span>';
+      r.innerHTML = '<span class="list-main"><span class="list-title">' + esc(e.label) + '</span><span class="list-sub">' + esc(e.city) + ', ' + esc(UI.fmtEvent(e)) + '</span></span>';
       var x = document.createElement('button'); x.type = 'button'; x.className = 'btn btn-quiet btn-sm'; x.textContent = 'Remove'; x.setAttribute('aria-label', 'Remove ' + e.label + ' in ' + e.city);
       x.addEventListener('click', function () { removeEvent(e.city, e.id); }); r.appendChild(x); box.appendChild(r);
     });
@@ -566,7 +566,7 @@
   function airport(id) { return AIRPORTS.filter(function (a) { return a.id === id; })[0]; }
   function renderFrom() {
     var a = airport(S.airport);
-    $('#ap-card').innerHTML = '<span class="airport-code">' + a.id + '</span><span class="grow"><span class="list-title" style="display:block">' + a.name + '</span><span class="muted text-sm">' + a.city + (S.airportOk ? '' : ', from your last trip') + '</span></span>' +
+    $('#ap-card').innerHTML = '<span class="airport-code">' + esc(a.id) + '</span><span class="grow"><span class="list-title" style="display:block">' + esc(a.name) + '</span><span class="muted text-sm">' + esc(a.city) + (S.airportOk ? '' : ', from your last trip') + '</span></span>' +
       (S.airportOk ? '<span class="badge badge-accent">Confirmed</span>' : '');
     var act = $('#ap-actions'); act.textContent = '';
     if (!S.airportOk) {

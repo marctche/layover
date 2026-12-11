@@ -105,7 +105,7 @@
     cur.fx.forEach(function (f) { lines.push(esc(f)); });
     if (cur.stale) lines.push(esc(cur.stale));
     if (LAB.stillPricing.length) lines.push('Still pricing: ' + esc(LAB.stillPricing.join(', ')));
-    if (base.sources) lines.push('Prices from: ' + esc(cur.sources));
+    if (cur.sources) lines.push('Prices from: ' + esc(cur.sources));
     extra.innerHTML = lines.map(function (l) { return '<span style="display:block">' + l + '</span>'; }).join('');
     extra.hidden = !lines.length;
 
