@@ -344,7 +344,12 @@
         for (var i = 0; i < r.stops.length - 1; i++) {
           var a = m.pos(r.stops[i].code), b = m.pos(r.stops[i + 1].code);
           var dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
-          if (len > 14) m.el('line', { x1: (a.x + dx / len * 4).toFixed(1), y1: (a.y + dy / len * 4).toFixed(1), x2: (b.x - dx / len * 4).toFixed(1), y2: (b.y - dy / len * 4).toFixed(1), 'class': 'route-leg' }, legsG);
+          if (len > 14) {
+            /* A gentle arc, always bending the same way relative to travel direction, so a route reads as a flight path. */
+            var ax = a.x + dx / len * 4, ay = a.y + dy / len * 4, bx = b.x - dx / len * 4, by = b.y - dy / len * 4;
+            var bend = Math.min(26, len * 0.2), qx = (ax + bx) / 2 - dy / len * bend, qy = (ay + by) / 2 + dx / len * bend;
+            m.el('path', { d: 'M' + ax.toFixed(1) + ' ' + ay.toFixed(1) + ' Q' + qx.toFixed(1) + ' ' + qy.toFixed(1) + ' ' + bx.toFixed(1) + ' ' + by.toFixed(1), 'class': 'route-leg', fill: 'none' }, legsG);
+          }
         }
         var stopsG = m.el('g', null, root);
         r.stops.forEach(function (s) {
