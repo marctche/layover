@@ -223,6 +223,13 @@ describe("caches", () => {
     expect(calls[0]!.filters).toContainEqual(["gt", "expires_at", "2026-12-10T00:00:00.000Z"]);
   });
 
+  it("inserts a provider failure into its own table and prunes expired rows", async () => {
+    const { db, calls } = fakeDb({ data: null, error: null });
+    await createPricingStore(db).putProviderFailure({ cacheKey: "a".repeat(64), params: { engine: "google_hotels" }, response: '{"error":"x"}', fetchedAt: new Date("2026-12-11T10:00:00Z"), expiresAt: new Date("2026-12-12T10:00:00Z") });
+    expect(calls[0]!).toMatchObject({ op: "insert" });
+    expect(calls.some((c) => c.op === "delete")).toBe(true);
+  });
+
   it("returns a fresh provider response text", async () => {
     const { db } = fakeDb({ data: { response: '{"a":1}', fetched_at: "2026-12-10T00:00:00Z" }, error: null });
     expect(await createPricingStore(db).getProviderResponse("a".repeat(64), new Date())).toEqual({ text: '{"a":1}', fetchedAt: "2026-12-10T00:00:00Z" });

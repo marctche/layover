@@ -26,6 +26,8 @@ export const DAILY_SPEND_PROVIDER = "claude_web_search";
 export const QUOTE_TTL_MS = 36 * 3600 * 1000;
 /** A cached SerpApi response is reused for this long. */
 export const PROVIDER_CACHE_MS = 24 * 3600 * 1000;
+/** A saved provider error body is kept this long for diagnosis. */
+export const PROVIDER_FAILURE_MS = 24 * 3600 * 1000;
 /** A failed provider call is retried once after this wait. */
 export const RETRY_BACKOFF_MS = 2000;
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -41,6 +43,25 @@ function toLiveQuote(p: Priced, homeId: string, currency: string): NewLiveQuote 
   }
   return { ...base, kind: "long_haul_fare", fromDestinationId: null, toDestinationId: p.fare.outboundTo, returnFromDestinationId: p.fare.returnFrom, originAirport: p.outboundOriginAirport, destinationAirport: p.returnDestinationAirport, durationMinutes: p.fare.outboundMinutes, returnMinutes: p.fare.returnMinutes };
 }
+
+/** Keeps a provider error body (never served as a cache hit). Diagnostics only: a failed write is ignored. */
+async function recordProviderFailure(deps: PricingDeps, params: SearchParams, entry: { text: string; fetchedAt: string }): Promise<void> {
+  try {
+    const { api_key: _key, ...safe } = params;
+    const fetchedAt = new Date(entry.fetchedAt);
+    await deps.store.putProviderFailure({ cacheKey: cacheKey(params), params: safe, response: entry.text, fetchedAt, expiresAt: new Date(fetchedAt.getTime() + PROVIDER_FAILURE_MS) });
+  } catch {
+    // diagnostics must never fail a pricing run
+  }
+}
+
+const hasErrorBody = (text: string): boolean => {
+  try {
+    return typeof (JSON.parse(text) as { error?: unknown } | null)?.error === "string";
+  } catch {
+    return false;
+  }
+};
 
 export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise<PricingOutcome> {
   const now = deps.now ?? (() => new Date());
@@ -113,7 +134,7 @@ async function priceFlights(
     },
   };
   try {
-    const result = await runPlan(plan.searches, { input: trip.planner, maxSearches: remaining(), search: deps.search, cache, currency: trip.currency });
+    const result = await runPlan(plan.searches, { input: trip.planner, maxSearches: remaining(), search: deps.search, cache, currency: trip.currency, onProviderError: (params, entry) => recordProviderFailure(deps, params, entry) });
     spend(result.paidCalls);
     await deps.store.insertLiveQuotes(trip.tripId, result.usable.map((p) => toLiveQuote(p, trip.planner.home.id, trip.currency)));
     progress.flights.priced = result.usable.length;
@@ -177,6 +198,7 @@ async function priceLodging(
     result = await attempt();
   }
   if (!result.ok) {
+    if (!hit && fetched && hasErrorBody((fetched as { text: string }).text)) await recordProviderFailure(deps, params, fetched as { text: string; fetchedAt: string });
     state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : `hotels: ${result.reason}`);
     return "missing";
   }

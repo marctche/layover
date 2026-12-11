@@ -99,6 +99,16 @@ export interface LiveQuoteSample {
 }
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
+export interface NewProviderFailure {
+  cacheKey: string;
+  /** The request without the API key. */
+  params: Record<string, string>;
+  /** The error body, already scrubbed of the key. */
+  response: string;
+  fetchedAt: Date;
+  expiresAt: Date;
+}
+
 export type RunReason = "trip_created" | "scheduled" | "manual_refresh";
 
 export interface PricingRunRow {
@@ -267,6 +277,8 @@ export interface PricingStore {
   /** Null when absent or past its expiry. */
   getProviderResponse(cacheKey: string, now: Date): Promise<{ text: string; fetchedAt: string } | null>;
   putProviderResponse(cacheKey: string, text: string, fetchedAt: Date, expiresAt: Date): Promise<void>;
+  /** A provider error body kept for diagnosis. Never read back as a cache hit; expired rows are pruned on write. */
+  putProviderFailure(row: NewProviderFailure): Promise<void>;
 
   insertPriceNotifications(rows: NewPriceNotification[]): Promise<void>;
   listMyNotifications(limit?: number): Promise<PriceNotificationRow[]>;
@@ -507,6 +519,19 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
         { onConflict: "cache_key" },
       );
       if (error) fail(error);
+    },
+
+    async putProviderFailure(row) {
+      const { error } = await db.from("provider_failures").insert({
+        cache_key: row.cacheKey,
+        params: row.params,
+        response: row.response,
+        fetched_at: row.fetchedAt.toISOString(),
+        expires_at: row.expiresAt.toISOString(),
+      });
+      if (error) fail(error);
+      // Short-lived diagnostics: drop whatever has expired. A failed prune is harmless.
+      await db.from("provider_failures").delete().lt("expires_at", row.fetchedAt.toISOString());
     },
 
     async insertPriceNotifications(rows) {

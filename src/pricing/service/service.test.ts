@@ -48,6 +48,7 @@ function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: Daily
   const provider = new Map<string, { text: string; fetchedAt: string; expiresAt: Date }>();
   const cityCosts: (NewPricedCityCost & { tripId: string })[] = [];
   const quotes: (NewLiveQuote & { tripId: string })[] = [];
+  const failures: { cacheKey: string; params: Record<string, string>; response: string; fetchedAt: Date; expiresAt: Date }[] = [];
   const daily = [...(seed.daily ?? [])];
   const manual = [...(seed.costs ?? [])];
   const deleted: string[] = [];
@@ -71,6 +72,9 @@ function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: Daily
     async putProviderResponse(key, text, fetchedAt, expiresAt) {
       provider.set(key, { text, fetchedAt: fetchedAt.toISOString(), expiresAt });
     },
+    async putProviderFailure(row) {
+      failures.push(row);
+    },
     async getDailySpend(key, year) {
       return daily.find((d) => d.cityKey === key && d.year === year) ?? null;
     },
@@ -84,7 +88,7 @@ function memoryStore(seed: { costs?: CityCostRow[]; used?: number; daily?: Daily
       for (const r of rows) quotes.push({ ...r, tripId });
     },
   };
-  return { store, runs, patches, provider, cityCosts, quotes, manual, deleted, daily };
+  return { store, runs, patches, provider, cityCosts, quotes, manual, deleted, daily, failures };
 }
 
 /** Always answers with the same estimate in USD, counts requests. */
@@ -207,6 +211,48 @@ describe("hotels", () => {
     expect(h.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(0);
     for (const c of CITIES) expect(progressOf(out).cities[c]?.lodging).toBe("missing");
     expect(h.mem.cityCosts.filter((r) => r.category === "lodging")).toHaveLength(0);
+  });
+});
+
+describe("provider error bodies", () => {
+  const errorBody = JSON.stringify({ error: "Google Hotels hasn't returned any results for this query." });
+
+  it("stores a hotels error body with its request for diagnosis, for 24 h, and never as a cache hit", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    h.deps.search = async (params) => (params.engine === "google_hotels" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.lodging).toBe("missing");
+    // Retried once per city (the error is a provider error), so each city saved its failure.
+    expect(h.mem.failures.length).toBeGreaterThanOrEqual(CITIES.length);
+    const f = h.mem.failures.find((x) => x.params.q === "Hotels in Rome, Italy");
+    expect(f).toBeDefined();
+    expect(f?.response).toBe(errorBody);
+    expect(f?.params.api_key).toBeUndefined();
+    expect(f?.cacheKey).toBe(cacheKey(f!.params));
+    expect(f!.expiresAt.getTime() - NOW.getTime()).toBe(24 * 3600 * 1000);
+    // Never served as a cache hit.
+    expect([...h.mem.provider.values()].some((v) => v.text === errorBody)).toBe(false);
+  });
+
+  it("stores a flights error body too", async () => {
+    const h = harness();
+    const real = h.deps.search;
+    h.deps.search = async (params) => (params.engine === "google_flights" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
+    await priceTrip(h.deps, request);
+    expect(h.mem.failures.some((x) => x.params.engine === "google_flights" && x.response === errorBody)).toBe(true);
+    expect([...h.mem.provider.values()].some((v) => v.text === errorBody)).toBe(false);
+  });
+
+  it("does not let a failing diagnostics write break the run", async () => {
+    const h = harness();
+    h.mem.store.putProviderFailure = async () => {
+      throw new Error("db down");
+    };
+    const real = h.deps.search;
+    h.deps.search = async (params) => (params.engine === "google_hotels" ? { text: errorBody, fetchedAt: NOW.toISOString() } : real(params));
+    const out = await priceTrip(h.deps, request);
+    expect(out.status).not.toBe("failed");
   });
 });
 

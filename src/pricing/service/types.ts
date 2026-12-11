@@ -36,6 +36,7 @@ export type RunStore = Pick<
   | "searchesUsedSince"
   | "getProviderResponse"
   | "putProviderResponse"
+  | "putProviderFailure"
   | "getDailySpend"
   | "putDailySpend"
   | "insertPricedCityCosts"

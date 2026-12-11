@@ -233,6 +233,17 @@ describe("caches", () => {
     expect((await attempt(c, "select * from public.provider_cache")).error?.code).toBe("42501");
   });
 
+  it("keeps provider failures server only and refuses a stored API key", async () => {
+    await asAdmin(c);
+    await c.query("set local role service_role");
+    await c.query("insert into public.provider_failures (cache_key, params, response, expires_at) values ($1, '{\"engine\":\"google_flights\"}', '{\"error\":\"x\"}', now() + interval '1 day')", ["c".repeat(64)]);
+    expect((await attempt(c, "insert into public.provider_failures (cache_key, params, response, expires_at) values ($1, '{\"api_key\":\"k\"}', '{}', now() + interval '1 day')", ["c".repeat(64)])).error?.code).toBe("23514");
+    await asUser(c, s.bob);
+    expect((await attempt(c, "select * from public.provider_failures")).error?.code).toBe("42501");
+    await asAnon(c);
+    expect((await attempt(c, "select * from public.provider_failures")).error?.code).toBe("42501");
+  });
+
   it("keeps one daily-spend row per city and year, and a well-formed cache key", async () => {
     await asAdmin(c);
     await c.query("set local role service_role");

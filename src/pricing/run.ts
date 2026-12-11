@@ -19,6 +19,8 @@ export interface RunDeps {
   /** One paid call. Cached responses never reach it. */
   search(params: SearchParams): Promise<{ text: string; fetchedAt: string }>;
   cache?: SearchCache;
+  /** Called with a provider error body (never cached) so it can be kept for diagnosis. Must not throw. */
+  onProviderError?(params: SearchParams, entry: { text: string; fetchedAt: string }): void | Promise<void>;
   /** The trip currency. Defaults to CURRENCY. */
   currency?: string;
 }
@@ -93,6 +95,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     }
     const raw = parse((entry as { text: string }).text);
     if (!hit && raw !== null && !hasProviderError(raw)) await deps.cache?.put(params, entry as { text: string; fetchedAt: string });
+    if (!hit && hasProviderError(raw)) await deps.onProviderError?.(params, entry as { text: string; fetchedAt: string });
     const request = requestFromPlan(search, legIndex, currency, ADULTS);
     const verified = verifySearchResponse(raw, request, (entry as { fetchedAt: string }).fetchedAt);
     return { ok: true, search: verified, cached: hit !== null };
