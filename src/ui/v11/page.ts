@@ -93,6 +93,11 @@ export function swapInLiveLab(html: string): string {
     .replace('<script src="lab.js"></script>', '<script src="lab-live.js"></script>');
 }
 
+/** The Invite button in the nav: only for a viewer the server lets invite. The route enforces it again. */
+export function inviteMarkup(canInvite: boolean): { data: string; script: string } {
+  return canInvite ? { data: "window.LAYOVER_INVITE=true;", script: `<script src="/v11/invite-nav.js"></script>\n` } : { data: "", script: "" };
+}
+
 export async function renderPage(name: PageName, opts: RenderOptions): Promise<Response> {
   let html = await template(name);
   if (name === "lab" && typeof opts.live === "object" && opts.live !== null && "lab" in opts.live) html = swapInLiveLab(html);
@@ -103,11 +108,12 @@ export async function renderPage(name: PageName, opts: RenderOptions): Promise<R
   const tripId = /^\/trips\/([^/#?]+)$/.exec(opts.urls.trip)?.[1];
   const extras = tripId && name !== "pricing" && name !== "setup" ? await loadPageExtras(decodeURIComponent(tripId)) : null;
   const more = extras ? `window.LAYOVER_ALERTS=${scriptJson(extras.alerts)};window.LAYOVER_PRICING=${scriptJson(extras.panel)};` : "";
-  const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};${more}</script>\n`;
+  const invite = inviteMarkup(extras?.canInvite === true);
+  const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};${more}${invite.data}</script>\n`;
   const at = html.search(/<script src=/);
   html = at < 0 ? html.replace("</body>", `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);
   // The bell and the refresh panel load last, after the page's own scripts have wired their parts.
-  if (extras) html = html.replace("</body>", `<script src="/v11/price-alerts.js"></script>\n</body>`);
+  if (extras) html = html.replace("</body>", `<script src="/v11/price-alerts.js"></script>\n${invite.script}</body>`);
   return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },
   });

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
 import { buildLiveRank, buildLiveTrip, needsRankFirst, rankIsOpen } from "./live";
-import { rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
+import { inviteMarkup, rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
 
 describe("page rewriting", () => {
   it("points mockup asset paths at /v11 and leaves absolute urls alone", () => {
@@ -178,5 +178,16 @@ describe("page gating", () => {
     expect(lab).not.toContain("viewerRanked");
     const routes = readFileSync(join(process.cwd(), "src/app/trips/[id]/routes/route.ts"), "utf8");
     expect(routes).toContain("needsRankFirst(view)");
+  });
+});
+
+describe("invite button in the nav", () => {
+  it("is added for a viewer who may invite and absent for everyone else", () => {
+    const yes = inviteMarkup(true);
+    expect(yes.data).toContain("window.LAYOVER_INVITE=true");
+    expect(yes.script).toContain("/v11/invite-nav.js");
+    const no = inviteMarkup(false);
+    expect(no.data).toBe("");
+    expect(no.script).toBe("");
   });
 });

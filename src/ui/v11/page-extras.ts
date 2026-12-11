@@ -6,6 +6,8 @@ import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
 
 export interface PageExtras {
+  /** True for the coordinator, the only role the invite service allows to create invites. */
+  canInvite: boolean;
   alerts: BellEntry[];
   panel: RefreshPanel & {
     /** What the last pricing run left unpriced and nothing has filled since, in plain words. Empty when all is priced. */
@@ -47,6 +49,7 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
         })
       : [];
     return {
+      canInvite: role === "coordinator",
       alerts: groupAlertsForBell(alerts.filter((a) => a.tripId === tripId)),
       panel: { ...refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }), problems },
     };
