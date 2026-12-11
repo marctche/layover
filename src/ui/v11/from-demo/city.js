@@ -1,19 +1,24 @@
-/* Demo city page: header, cost split, day band and things to do, from window.LAYOVER_CITY. Plans and dismissed
-   suggestions live in the demo cookie (LayoverDemo.save). Everything is mock data labelled as such. */
+/* PARKED, NOT WIRED (see README.md). City detail page: header, cost split, day band and things to do, from
+   window.LAYOVER_CITY. Prices and activities are sample data, labelled as such.
+   TODO(live): day plans and dismissed suggestions are kept in memory below and are lost on reload. Persist them per
+   traveler (a trip_day_plans style table plus an API route) and seed `store` from the server. Cost tiers and
+   activities need live lodging, daily-spend and activity data. Needs proposals.js loaded first for the proposal
+   buttons (window.LayoverProposals). */
 (function (g) {
   'use strict';
   var doc = document, M = g.LAYOVER_CITY, C = g.LChrome, host = doc.getElementById('main');
   if (!M || !host) return;
   var esc = C.esc;
   var cur = 0;                         /* selected day index */
+  var store = { plans: JSON.parse(JSON.stringify(M.plans || {})), dismissed: (M.dismissed || []).slice() };
   var money = function (n) { return '$' + Math.round(n).toLocaleString('en-CA'); };
   var actById = {}; M.activities.forEach(function (a) { actById[a.id] = a; });
   var key = function (i) { return M.city.id + '|' + M.days[i].iso; };
-  var plan = function (i) { return M.days[i] ? (g.LayoverDemo.state().plans[key(i)] || []).slice() : []; };
-  var dismissed = function () { return g.LayoverDemo.state().dismissed || []; };
+  var plan = function (i) { return M.days[i] ? (store.plans[key(i)] || []).slice() : []; };
+  var dismissed = function () { return store.dismissed || []; };
 
   function activitiesTotal() {
-    var n = 0, plans = g.LayoverDemo.state().plans;
+    var n = 0, plans = store.plans;
     M.days.forEach(function (d, i) { (plans[key(i)] || []).forEach(function (id) { if (actById[id]) n += actById[id].cost; }); });
     return n;
   }
@@ -24,11 +29,11 @@
     var hue = M.city.hues;
     var r = M.route;
     return '<header class="cc-head" style="--h1:' + hue[0] + ';--h2:' + hue[1] + '">' +
-      '<a class="cc-back" href="' + g.LURL('cities', '/demo#cities') + '">' + C.icon('arrowLeft') + '<span>Back to cities</span></a>' +
+      '<a class="cc-back" href="' + g.LURL('cities', '#cities') + '">' + C.icon('arrowLeft') + '<span>Back to cities</span></a>' +
       '<div class="cc-head__art" aria-hidden="true"></div>' +
       '<div class="cc-head__body"><div class="cc-flag">' + C.stamp(M.city.cc) + '<span class="code">' + esc(M.city.code) + '</span></div>' +
       '<h1>' + esc(M.city.name) + '</h1><p class="cc-blurb">' + esc(M.city.blurb) + '</p>' +
-      (M.proposal ? '<p class="cc-facts"><b>Suggested by ' + esc(M.proposal.by) + '</b><span>Not in the plan yet. Estimates below use ' + M.cost.nights + ' nights.</span></p><div class="cc-prop">' + g.LayoverDemo.proposalControls(M.city.id, M.city.name, M.proposal.canAnswer, esc(M.proposal.coordinator)) + '</div>' : r ? '<p class="cc-facts"><b>' + r.nights + (r.nights === 1 ? ' night' : ' nights') + '</b><span>' + esc(r.dates) + '</span><span>On Route ' + r.n + '</span></p>'
+      (M.proposal ? '<p class="cc-facts"><b>Suggested by ' + esc(M.proposal.by) + '</b><span>Not in the plan yet. Estimates below use ' + M.cost.nights + ' nights.</span></p><div class="cc-prop">' + g.LayoverProposals.controls(M.city.id, M.city.name, M.proposal.canAnswer, esc(M.proposal.coordinator)) + '</div>' : r ? '<p class="cc-facts"><b>' + r.nights + (r.nights === 1 ? ' night' : ' nights') + '</b><span>' + esc(r.dates) + '</span><span>On Route ' + r.n + '</span></p>'
          : '<p class="cc-facts"><span>' + (M.stage === 'rank_cities' ? 'Routes open once everyone has ranked. Estimates below use the shortest stay of ' + M.cost.nights + ' nights.' : 'No route includes ' + esc(M.city.name) + ' right now. Estimates below use ' + M.cost.nights + ' nights.') + '</span></p>') +
       '</div></header>';
   }
@@ -36,7 +41,7 @@
   function costPanel() {
     var c = M.cost, act = activitiesTotal();
     var typ = c.lodging[1] + c.daily[1] + act + c.transport.amount;
-    return '<section class="cc-card" aria-labelledby="cc-cost-h"><div class="cc-card__top"><h2 id="cc-cost-h">Cost per person</h2><span class="badge badge--outline">Demo prices</span></div>' +
+    return '<section class="cc-card" aria-labelledby="cc-cost-h"><div class="cc-card__top"><h2 id="cc-cost-h">Cost per person</h2><span class="badge badge--outline">Sample prices</span></div>' +
       '<dl class="cc-rows">' +
       '<div><dt>Lodging<small>' + c.nights + ' nights, per night ' + perUnit(c.lodging, c.nights) + '</small></dt><dd>' + tier(c.lodging) + '</dd></div>' +
       '<div><dt>Daily spend<small>' + c.nights + ' days, per day ' + perUnit(c.daily, c.nights) + '</small></dt><dd>' + tier(c.daily) + '</dd></div>' +
@@ -94,7 +99,7 @@
     g.scrollTo(0, keep);
   }
 
-  function save(fn) { g.LayoverDemo.save(fn); render(); }
+  function save(fn) { fn(store); render(); }
   host.addEventListener('click', function (e) {
     var b = e.target.closest('button'); if (!b) return;
     var k = key(cur);

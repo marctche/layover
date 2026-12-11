@@ -1,19 +1,14 @@
-// Synthetic data for the self-contained /demo flow. Nothing here is a live price: every amount is
-// invented, round and labelled "Demo price" wherever it is shown. The route engine runs on it for real.
+// PARKED, NOT WIRED. Not imported by app code. See README.md in this folder.
+// SAMPLE DATA, NOT REAL PRICES. Every amount below is invented and round. It exists so the city page
+// (city.js) can be rendered end to end. A live city page needs real quotes and real route data instead.
+//
+// Contents: the Asia '27 sample cities, flight legs and activities lifted from the removed demo fixture,
+// then the model builder that turns a route plan into what city.js renders.
 
-export const DEMO_TRIP_ID = "demo";
-export const DEMO_TRIP_NAME = "Asia ’27";
-export const DEMO_CURRENCY = "CAD";
-export const DEMO_START = "2027-04-10";
-export const DEMO_END = "2027-04-26";
-export const HOME_CODE = "YYZ";
-export const HOME_CITY = "Toronto";
-export const HOME_LNG = -79.63;
-export const HOME_LAT = 43.68;
-
+export const SAMPLE_CURRENCY = "CAD";
 export type MemberId = "jordan" | "alex" | "casey" | "sam";
 
-export interface DemoMember {
+export interface SampleMember {
   id: MemberId;
   name: string;
   coordinator: boolean;
@@ -22,7 +17,7 @@ export interface DemoMember {
   ceiling: number;
 }
 
-export const MEMBERS: DemoMember[] = [
+export const MEMBERS: SampleMember[] = [
   { id: "jordan", name: "Jordan", coordinator: true, hue: 25, ceiling: 7500 },
   { id: "alex", name: "Alex", coordinator: false, hue: 250, ceiling: 7000 },
   { id: "casey", name: "Casey", coordinator: false, hue: 80, ceiling: 6800 },
@@ -31,7 +26,7 @@ export const MEMBERS: DemoMember[] = [
 
 export const PRESENTER: MemberId = "sam";
 
-export interface DemoCity {
+export interface SampleCity {
   /** Short code shown beside the city and used in URLs. */
   code: string;
   id: string;
@@ -54,7 +49,7 @@ export interface DemoCity {
   proposedBy?: MemberId;
 }
 
-export const CITIES: DemoCity[] = [
+export const CITIES: SampleCity[] = [
   { code: "TYO", id: "tokyo", name: "Tokyo", cc: "JP", country: "Japan", lng: 139.69, lat: 35.69, minNights: 3, maxNights: 6, pinned: true, lodging: [35, 80, 180], daily: [40, 85, 150], blurb: "Neighbourhood after neighbourhood, each with its own pace.", hues: [20, 350] },
   { code: "SEL", id: "seoul", name: "Seoul", cc: "KR", country: "South Korea", lng: 126.98, lat: 37.57, minNights: 2, maxNights: 5, pinned: false, lodging: [25, 60, 140], daily: [30, 65, 120], blurb: "Palaces by day, late food markets by night.", hues: [250, 200] },
   { code: "BJS", id: "beijing", name: "Beijing", cc: "CN", country: "China", lng: 116.4, lat: 39.9, minNights: 2, maxNights: 5, pinned: false, lodging: [18, 45, 110], daily: [25, 50, 100], blurb: "Imperial scale, hutong lanes and a very long wall.", hues: [30, 60] },
@@ -66,8 +61,8 @@ export const CITIES: DemoCity[] = [
 
 export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-23", endDate: "2027-04-23", label: "Wedding dinner" };
 
-export const cityByCode = (code: string): DemoCity | undefined => CITIES.find((c) => c.code === code);
-export const cityById = (id: string): DemoCity | undefined => CITIES.find((c) => c.id === id);
+export const cityByCode = (code: string): SampleCity | undefined => CITIES.find((c) => c.code === code);
+export const cityById = (id: string): SampleCity | undefined => CITIES.find((c) => c.id === id);
 
 // ---------------------------------------------------------------- flights
 
@@ -127,26 +122,6 @@ export function fixtureLegs(): FixtureLeg[] {
 }
 
 // ---------------------------------------------------------------- rankings
-
-export interface Board {
-  loveIt: string[];
-  sure: string[];
-  pass: string[];
-}
-
-/** Alex and Casey have placed every rankable city. Sam (the presenter) has placed none. Jordan coordinates and does not rank. */
-export const ALEX_BOARD: Board = { loveIt: ["chongqing", "seoul"], sure: ["shenzhen"], pass: ["beijing"] };
-
-export const CASEY_BOARD: Board = { loveIt: ["seoul", "beijing"], sure: ["chongqing"], pass: ["shenzhen"] };
-
-/** What Alex and Casey answered for the proposed city. Counted only once the coordinator accepts it. */
-export const PROPOSED_ANSWERS: Record<string, Partial<Record<MemberId, "love" | "sure" | "pass">>> = {
-  taipei: { alex: "sure", casey: "love" },
-};
-
-/** Every city that can be ranked once accepted, proposed ones included. State decides which count. */
-export const RANKABLE: string[] = CITIES.filter((c) => !c.pinned).map((c) => c.id);
-
 // ---------------------------------------------------------------- things to do
 
 export type Category = "Food" | "Sights" | "Culture" | "Outdoors" | "Nightlife" | "Shopping";
@@ -285,3 +260,104 @@ export const SUGGESTIONS: Record<string, Suggestion[]> = {
     { id: "hkg-s3", activityId: "hkg-2", text: "Short on time: the Star Ferry is a 10 minute ride." },
   ],
 };
+
+// ---------------------------------------------------------------- city model
+
+// TODO(live): RoutePlanLike should come from the real saved route (see src/ui/v11/live-routes.ts). Plans and
+// dismissed suggestions need a per-traveler table (none exists yet). Cost tiers need live lodging and daily quotes.
+export interface RoutePlanLike {
+  stops: { cityId: string; nights: number; checkIn: string; checkOut: string }[];
+}
+
+export interface CityModelInput {
+  /** Candidate routes, leading first. */
+  plans: RoutePlanLike[];
+  stage: string;
+  /** Saved day plans keyed "cityId|isoDate" to activity ids. */
+  plans_by_day: Record<string, string[]>;
+  dismissed: string[];
+  /** Set while the city is a proposal waiting on the coordinator. */
+  proposal: { by: string; coordinator: string; canAnswer: boolean } | null;
+  /** Other cities in the plan, for the neighbour links. */
+  activeCities: SampleCity[];
+}
+
+export interface CityDay {
+  iso: string;
+  weekday: string;
+  label: string;
+  /** The fixed event that falls on this night, if any. */
+  fixed: string | null;
+}
+
+export interface CityModel {
+  city: Pick<SampleCity, "code" | "id" | "name" | "country" | "cc" | "blurb" | "hues">;
+  /** Null when no route includes the city. */
+  route: { n: number; checkIn: string; checkOut: string; nights: number; dates: string } | null;
+  days: CityDay[];
+  /** Per person, whole dollars, for the whole stay. Low, Typical, High. */
+  cost: {
+    nights: number;
+    lodging: [number, number, number];
+    daily: [number, number, number];
+    transport: { amount: number; text: string };
+    currency: string;
+  };
+  activities: Activity[];
+  suggestions: Suggestion[];
+  plans: Record<string, string[]>;
+  dismissed: string[];
+  neighbours: { code: string; name: string }[];
+  proposal: { by: string; coordinator: string; canAnswer: boolean } | null;
+  stage: string;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const label = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
+
+export function buildCityModel(code: string, input: CityModelInput): CityModel | null {
+  const city = cityByCode(code);
+  if (!city) return null;
+  const at = input.plans.findIndex((p) => p.stops.some((s) => s.cityId === city.id));
+  const plan = at >= 0 ? input.plans[at]! : null;
+  const stopIdx = plan ? plan.stops.findIndex((s) => s.cityId === city.id) : -1;
+  const stop = plan && stopIdx >= 0 ? plan.stops[stopIdx]! : null;
+  const nights = stop ? stop.nights : city.minNights;
+
+  const days: CityDay[] = [];
+  if (stop) {
+    for (let i = 0; i < stop.nights; i++) {
+      const iso = addDays(stop.checkIn, i);
+      const d = new Date(`${iso}T00:00:00Z`);
+      days.push({ iso, weekday: WEEKDAYS[d.getUTCDay()]!, label: label(iso), fixed: city.id === EVENT.cityId && iso >= EVENT.startDate && iso <= EVENT.endDate ? EVENT.label : null });
+    }
+  }
+
+  // Transport in: the leg into this city on that route, else the flight from home when it is the first stop.
+  const from = stop && stopIdx > 0 ? plan!.stops[stopIdx - 1]!.cityId : "home";
+  const leg = fixtureLegs().find((l) => l.from === from && l.to === city.id);
+  const fromName = from === "home" ? "Toronto" : CITIES.find((c) => c.id === from)?.name ?? from;
+  const transport = { amount: leg?.dollars ?? 0, text: leg ? `${leg.mode === "train" ? "Train" : "Flight"} from ${fromName}` : "No transfer on this route" };
+
+  const scale = (t: [number, number, number]): [number, number, number] => [t[0] * nights, t[1] * nights, t[2] * nights];
+  return {
+    city: { code: city.code, id: city.id, name: city.name, country: city.country, cc: city.cc, blurb: city.blurb, hues: city.hues },
+    route: stop ? { n: at + 1, checkIn: stop.checkIn, checkOut: stop.checkOut, nights: stop.nights, dates: `${label(stop.checkIn)} to ${label(stop.checkOut)}` } : null,
+    days,
+    cost: { nights, lodging: scale(city.lodging), daily: scale(city.daily), transport, currency: SAMPLE_CURRENCY },
+    activities: ACTIVITIES[city.id] ?? [],
+    suggestions: SUGGESTIONS[city.id] ?? [],
+    plans: Object.fromEntries(Object.entries(input.plans_by_day).filter(([k]) => k.startsWith(`${city.id}|`))),
+    dismissed: input.dismissed.filter((k) => k.startsWith(`${city.id}|`)),
+    proposal: input.proposal,
+    neighbours: input.activeCities.filter((c) => c.id !== city.id).map((c) => ({ code: c.code, name: c.name })),
+    stage: input.stage,
+  };
+}

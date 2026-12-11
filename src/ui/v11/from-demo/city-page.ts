@@ -1,41 +1,51 @@
+// PARKED, NOT WIRED. Not imported by app code. See README.md in this folder.
+// Renders the city detail page shell. It loads trip.css, city.css and the shared chrome, then city.js draws the
+// page from window.LAYOVER_CITY.
+//
+// TODO(live): this was served by the demo route /demo/cities/[code]. A live version is a route under
+// src/app/trips/[id]/cities/[code]/route.ts that builds `model` from the saved route and real quotes, and passes the
+// viewer and the page urls from the trip. city.js keeps day plans in memory only and needs proposals.js for the proposal buttons;
+// see the TODOs in city.js and proposals.js.
 import { scriptJson } from "@/ui/v11/page";
-import { buildCityModel } from "./city";
-import { DEMO_URLS } from "./live";
-import { DEMO_COOKIE } from "./state";
-import { loadDemo } from "./page";
-import { DEMO_TRIP_NAME, MEMBERS } from "./fixture";
+import type { PageUrls } from "@/ui/v11/page";
+import type { CityModel } from "./city-sample-data";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
-export async function renderCityPage(code: string): Promise<Response | null> {
-  const { state, payload } = await loadDemo();
-  const model = buildCityModel(code, state, payload);
-  if (!model) return null;
-  const viewer = MEMBERS.find((m) => m.id === state.who)!;
-  const demo = { who: state.who, members: MEMBERS.map((m) => ({ id: m.id, name: m.name, coordinator: m.coordinator })), stage: payload.trip.stage, order: [], cookie: DEMO_COOKIE, state, proposals: [] };
-  const alerts = [{ ids: ["demo-alert-1"], text: "Hong Kong lodging fell by about $12 a night. Demo price.", when: "Dec 10", unread: true }];
+export interface CityPageInput {
+  model: CityModel;
+  tripName: string;
+  urls: PageUrls & { cityBase: string };
+  viewer: { name: string; hue: number; coordinator: boolean };
+  alerts: { ids: string[]; text: string; when: string; unread: boolean }[];
+  /** window.LAYOVER_LIVE for the shared chrome (trip, members). */
+  live: unknown;
+}
+
+export function renderCityPage({ model, tripName, urls, viewer, alerts, live }: CityPageInput): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(model.city.name)}, ${esc(DEMO_TRIP_NAME)}, Layover</title>
+<title>${esc(model.city.name)}, ${esc(tripName)}, Layover</title>
 <link rel="stylesheet" href="/v11/trip.css">
-<link rel="stylesheet" href="/v11/demo-city.css">
+<link rel="stylesheet" href="/v11/city.css">
+<link rel="stylesheet" href="/v11/proposals.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="nav" id="nav">
   <nav class="nav__bar" aria-label="Trip">
-    <a class="nav__mark" href="${DEMO_URLS.home}">Layover</a>
+    <a class="nav__mark" href="${urls.home}">Layover</a>
     <span class="nav__sep" aria-hidden="true"></span>
     <button class="nav__trip" type="button" id="trip-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="trip-menu">
-      <span>${esc(DEMO_TRIP_NAME)}</span><svg class="i" data-i="chevrons" aria-hidden="true"></svg><span class="sr">, switch trip</span>
+      <span>${esc(tripName)}</span><svg class="i" data-i="chevrons" aria-hidden="true"></svg><span class="sr">, switch trip</span>
     </button>
     <ul class="nav__links">
-      <li><a class="nav__link" href="${DEMO_URLS.trip}">Overview</a></li>
-      <li><a class="nav__link is-active" href="${DEMO_URLS.cities}" aria-current="page">Cities</a></li>
-      <li><a class="nav__link" href="${DEMO_URLS.routes}">Routes</a></li>
+      <li><a class="nav__link" href="${urls.trip}">Overview</a></li>
+      <li><a class="nav__link is-active" href="${urls.cities}" aria-current="page">Cities</a></li>
+      <li><a class="nav__link" href="${urls.routes}">Routes</a></li>
     </ul>
     <div class="nav__end">
       <button class="icon-btn" type="button" id="bell-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="bell-pop" aria-label="Notifications">
@@ -54,11 +64,11 @@ export async function renderCityPage(code: string): Promise<Response | null> {
   <ul class="notes" id="notes"></ul>
 </div>
 <div class="menu" id="me-menu" role="menu" aria-label="Your account" hidden>
-  <div class="menu__label" role="presentation"><span class="menu__strong">${esc(viewer.name)}</span><span>${viewer.coordinator ? "Coordinator" : "Member"} of ${esc(DEMO_TRIP_NAME)}</span></div>
+  <div class="menu__label" role="presentation"><span class="menu__strong">${esc(viewer.name)}</span><span>${viewer.coordinator ? "Coordinator" : "Member"} of ${esc(tripName)}</span></div>
 </div>
 <div class="tooltip" id="tip" role="tooltip" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script>window.LAYOVER_URLS=${scriptJson(DEMO_URLS)};window.LAYOVER_LIVE=${scriptJson({ trip: payload.trip })};window.LAYOVER_DEMO=${scriptJson(demo)};window.LAYOVER_ALERTS=${scriptJson(alerts)};window.LAYOVER_CITY=${scriptJson(model)};</script>
+<script>window.LAYOVER_URLS=${scriptJson(urls)};window.LAYOVER_LIVE=${scriptJson(live)};window.LAYOVER_ALERTS=${scriptJson(alerts)};window.LAYOVER_CITY=${scriptJson(model)};</script>
 <script src="/v11/vendor/d3-array.min.js"></script>
 <script src="/v11/vendor/d3-geo.min.js"></script>
 <script src="/v11/vendor/topojson-client.min.js"></script>
@@ -67,8 +77,8 @@ export async function renderCityPage(code: string): Promise<Response | null> {
 <script src="/v11/shared/trip-data.js"></script>
 <script src="/v11/shared/map.js"></script>
 <script src="/v11/shared/chrome.js"></script>
-<script src="/v11/demo.js"></script>
-<script src="/v11/demo-city.js"></script>
+<script src="/v11/proposals.js"></script>
+<script src="/v11/city.js"></script>
 </body>
 </html>`;
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" } });

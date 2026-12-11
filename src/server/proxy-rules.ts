@@ -21,8 +21,3 @@ export function joinTokenFromPath(pathname: string): string | null {
   const match = /^\/join\/([^/]+)\/?$/.exec(pathname);
   return match?.[1] ?? null;
 }
-
-/** The demo pages and its API: no sign-in, no session refresh. Also the static /v11 page assets the demo pages load (scripts and styles, nothing private). */
-export function isDemoPath(pathname: string): boolean {
-  return pathname === "/demo" || pathname.startsWith("/demo/") || pathname.startsWith("/api/demo/") || pathname.startsWith("/api/v11/trips/demo/") || pathname.startsWith("/v11/");
-}

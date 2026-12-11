@@ -1,4 +1,4 @@
-/* Demo city page. Uses the v11 tokens from trip.css. Hairlines and paper, white only for the cards that are postcards. */
+/* PARKED, NOT WIRED. City detail page. Uses the v11 tokens from trip.css. Hairlines and paper, white only for the cards that are postcards. */
 .city-page{display:grid;gap:28px;padding-top:96px;padding-bottom:96px}
 .cc-back{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-sm);color:var(--muted-fg);text-decoration:none;margin-bottom:14px}
 .cc-back:hover{color:var(--fg)}
@@ -60,4 +60,4 @@
 .cc-act__body .cc-act__cost{color:var(--fg)}
 .cc-acts .cc-card__top{margin-top:8px}
 
-.cc-prop{margin-top:14px}.demo-prop{display:flex;gap:6px;flex-wrap:wrap}.demo-wait{font-size:var(--t-sm);color:var(--muted-fg)}
+.cc-prop{margin-top:14px}
