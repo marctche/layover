@@ -7,12 +7,14 @@
 // The thresholds are heuristics, not measurements. Retune them on real responses.
 import type { Priced, PriceFlag, VerifiedOption, VerifiedSearch } from "./types";
 
-/** Cheapest under this share of the median of the response's other options. */
+/** Cheapest under this share of the median of the next NEAR_OPTIONS cheapest options. */
 export const LOW_VS_RESPONSE_RATIO = 0.4;
 /** Price per km under this share of the median of similar searches. */
 export const LOW_VS_PEERS_RATIO = 0.4;
 /** Price per km over this multiple of the median of similar searches. */
 export const HIGH_VS_PEERS_RATIO = 2.5;
+/** How many of the next cheapest options the cheapest is compared with; the long tail of a response says nothing about it. */
+export const NEAR_OPTIONS = 3;
 /** A median of fewer values says little. */
 export const MIN_COMPARISON_SIZE = 3;
 /** Peers count only within this band of the item's own distance (0.5x to 2x). */
@@ -31,13 +33,14 @@ export function responseFlags(search: VerifiedSearch): PriceFlag[] {
   if (!search.ok) return [];
   const [cheapest, ...rest] = search.options as [VerifiedOption, ...VerifiedOption[]];
   if (rest.length < MIN_COMPARISON_SIZE) return [];
-  const typical = median(rest.map((o) => o.price.amountMinor));
+  const near = rest.map((o) => o.price.amountMinor).sort((a, b) => a - b).slice(0, NEAR_OPTIONS);
+  const typical = median(near);
   if (cheapest.price.amountMinor >= typical * LOW_VS_RESPONSE_RATIO) return [];
   return [
     {
       code: "far_below_response_options",
       severity: "hold",
-      detail: `cheapest ${cheapest.price.amountMinor}, median of the other ${rest.length} options ${typical} (minor units)`,
+      detail: `cheapest ${cheapest.price.amountMinor}, median of the next ${near.length} cheapest options ${typical} (minor units)`,
     },
   ];
 }

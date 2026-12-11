@@ -67,6 +67,14 @@ describe("responseFlags", () => {
     expect(responseFlags(search([636, 800, 1000, 1100]))).toEqual([]);
   });
 
+  it("does not hold a real wide spread (sweden 28, KEF to YOW, CAD)", () => {
+    expect(responseFlags(search([1016, 1280, 1559, 1884, 4099, 4267, 9466]))).toEqual([]);
+  });
+
+  it("still holds a true outlier against the next three cheapest", () => {
+    expect(responseFlags(search([100, 900, 950, 1000, 9000]))).toMatchObject([{ code: "far_below_response_options", severity: "hold" }]);
+  });
+
   it("needs enough options to compare", () => {
     expect(responseFlags(search([100, 1000, 1000]))).toEqual([]);
   });
