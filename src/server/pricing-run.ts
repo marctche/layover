@@ -24,11 +24,19 @@ const AIRPORTS = airportsJson as Airport[];
 const NEAR_KM = 80;
 const MAX_CITY_AIRPORTS = 3;
 
-export const DEFAULT_CAPS: Caps = { perTrip: 40, globalDaily: 200 };
+export const DEFAULT_CAPS: Caps = { perTrip: 40, globalDaily: 200, tripCreationsPerUserDay: 10 };
 
 export function capsFromEnv(env: Record<string, string | undefined>): Caps {
   const n = (v: string | undefined, d: number) => (v !== undefined && /^\d+$/.test(v) ? Number(v) : d);
-  return { perTrip: n(env.PRICING_MAX_SEARCHES_PER_TRIP, DEFAULT_CAPS.perTrip), globalDaily: n(env.PRICING_MAX_SEARCHES_PER_DAY, DEFAULT_CAPS.globalDaily) };
+  const caps: Caps = {
+    perTrip: n(env.PRICING_MAX_SEARCHES_PER_TRIP, DEFAULT_CAPS.perTrip),
+    globalDaily: n(env.PRICING_MAX_SEARCHES_PER_DAY, DEFAULT_CAPS.globalDaily),
+    tripCreationsPerUserDay: n(env.PRICING_MAX_TRIP_CREATIONS_PER_USER_PER_DAY, DEFAULT_CAPS.tripCreationsPerUserDay as number),
+  };
+  // Unset: the service derives 3 Claude requests per city.
+  const claude = env.PRICING_MAX_CLAUDE_CALLS_PER_RUN;
+  if (claude !== undefined && /^\d+$/.test(claude)) caps.claudePerRun = Number(claude);
+  return caps;
 }
 
 function airportsNear(p: { lat: number; lng: number }): string[] {

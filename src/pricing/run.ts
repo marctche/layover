@@ -23,6 +23,8 @@ export interface RunDeps {
   cache?: SearchCache;
   /** Called with a provider error body (never cached) so it can be kept for diagnosis. Must not throw. */
   onProviderError?(params: SearchParams, entry: { text: string; fetchedAt: string }): void | Promise<void>;
+  /** Called when a paid call is counted (+1) or found not billed (-1), so a caller still knows the spend if the run throws. */
+  onPaidCall?(delta: 1 | -1): void;
   /** The trip currency. Defaults to CURRENCY. */
   currency?: string;
   /** Provider calls in flight at once. Defaults to PROVIDER_CONCURRENCY. */
@@ -148,11 +150,15 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       lease.held--;
       reserved--;
       result.paidCalls++;
+      deps.onPaidCall?.(1);
       try {
         entry = await deps.search(params);
       } catch (err) {
         // Never reached the provider, or refused for auth: not billed, so it does not use up the limit.
-        if (err instanceof SerpApiUnbilledError) result.paidCalls--;
+        if (err instanceof SerpApiUnbilledError) {
+          result.paidCalls--;
+          deps.onPaidCall?.(-1);
+        }
         if (err instanceof SerpApiTimeoutError) timedOut.add(search.id);
         const detail = err instanceof SerpApiError ? err.message : "unexpected error during search";
         return { ok: false, reason: "provider_error", detail, cached: false };
