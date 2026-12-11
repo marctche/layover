@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "typecheck": "next typegen && tsc --noEmit",
     "price-trip": "tsx scripts/price-trip.ts",
+    "spot-check": "tsx scripts/spot-check.ts",
     "build-cities": "tsx scripts/build-cities.ts",
     "build-airports": "tsx scripts/build-airports.ts"
   },

@@ -27,6 +27,7 @@ cp .env.example .env.local
 | `pnpm test:db`         | Run the SQL-level database and access-control tests (needs `LAYOVER_TEST_DB_URL`)             |
 | `pnpm test:auth`       | Run real email-code sign-in tests against a local Supabase stack                              |
 | `pnpm price-trip`      | Dry-run the flight searches for a sample trip (`--trip europe\|asia`); `--live --max-searches N` runs them |
+| `pnpm spot-check`      | List stored live flight quotes with their Google Flights links, to check prices by hand (read-only) |
 | `pnpm build-cities`    | Regenerate `src/data/cities.json` from the GeoNames cities15000 dump                          |
 | `pnpm build-airports`  | Regenerate `src/data/airports.json` from the OurAirports airport list                         |
 
@@ -40,8 +41,11 @@ Copy `.env.example` to `.env.local` for the application and the pricing script. 
 | -------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------- |
 | `NEXT_PUBLIC_SUPABASE_URL`             | Yes, to run the app               | Supabase project URL. Browser-safe.                                                |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Yes, to run the app               | Supabase publishable (anon) key. Browser-safe.                                     |
-| `SUPABASE_SECRET_KEY`                  | No                                | Supabase secret key. Server-only, never exposed to the browser.                    |
+| `SUPABASE_SECRET_KEY`                  | For trip pricing and `spot-check` | Supabase secret key. Server-only, never exposed to the browser.                    |
 | `SERPAPI_API_KEY`                      | Only for `pnpm price-trip --live` | SerpApi key for live flight quotes. Server-only. Also read from `.env.local`.      |
+| `ANTHROPIC_API_KEY`                    | For live daily-spend estimates    | Anthropic key for Claude with web search. Server-only.                             |
+| `PRICING_MAX_SEARCHES_PER_TRIP`        | No (default 40)                   | Paid calls (SerpApi plus Claude) one pricing run may make.                         |
+| `PRICING_MAX_SEARCHES_PER_DAY`         | No (default 200)                  | Paid calls across all trips per UTC day.                                           |
 | `LAYOVER_TEST_DB_URL`                  | Only for `pnpm test:db`           | Postgres connection string for a database with the migrations applied.             |
 | `LAYOVER_TEST_SUPABASE_URL`            | Only for `pnpm test:auth`         | API URL of the local Supabase stack.                                               |
 | `LAYOVER_TEST_SUPABASE_KEY`            | Only for `pnpm test:auth`         | Publishable (or anon) key of the local stack.                                      |
