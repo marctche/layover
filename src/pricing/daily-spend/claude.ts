@@ -7,6 +7,8 @@ import { minorUnitDigits, type CurrencyCode } from "@/domain/money/money";
 /** The one place the model id lives. */
 export const DAILY_SPEND_MODEL = "claude-sonnet-5-5";
 export const DAILY_SPEND_MAX_SEARCHES = 5;
+/** Start of the reason when the provider refuses the API key; the service does not retry these. */
+export const KEY_REJECTED = "provider rejected the key";
 const MAX_TOKENS = 4096;
 
 /** The slice of the Anthropic SDK this provider uses; tests inject a fake. */
@@ -97,7 +99,10 @@ export function createDailySpendProvider(deps: {
           tools: [{ type: "web_search_20260318", name: "web_search", max_uses: DAILY_SPEND_MAX_SEARCHES }],
           messages: [{ role: "user", content: `City: ${city}. Year: ${year}. Estimate daily spend per person.` }],
         });
-      } catch {
+      } catch (err) {
+        const status = (err as { status?: unknown } | null)?.status;
+        // A rejected key never fixes itself, so say so instead of "request failed".
+        if (status === 401 || status === 403) return missing(`${KEY_REJECTED} (status ${status})`);
         return missing("Claude request failed");
       }
       if (res.stop_reason !== "end_turn") return missing(`Claude stopped with ${res.stop_reason ?? "no reason"}`);

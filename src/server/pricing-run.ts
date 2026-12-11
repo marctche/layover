@@ -13,10 +13,10 @@ import { createFxProvider, type FxTable } from "@/pricing/fx/ecb";
 import { priceTrip } from "@/pricing/service/service";
 import type { Caps, PricingDeps, PricingOutcome, PricingTrip, StayDates } from "@/pricing/service/types";
 import { searchOnce } from "@/pricing/serpapi/client";
-import { buildEngineInput, HOME_ID } from "./engine-input";
+import { buildEngineInput, hashEngineInput, HOME_ID } from "./engine-input";
 import { withPriceAlerts } from "./price-alerts";
 import { createPricingStore, type CityCostRow, type RunReason } from "./pricing-store";
-import { loadEngineSnapshot } from "./scenarios";
+import { engineResultForHash, loadEngineSnapshot } from "./scenarios";
 import { createSupabaseStore } from "./supabase-store";
 
 const AIRPORTS = airportsJson as Airport[];
@@ -104,6 +104,26 @@ export async function mostWantedStays(store: Loader, tripId: string, now: Date):
   return Object.fromEntries(best.route.stops.map((s) => [s.cityId, { checkIn: s.checkIn, checkOut: s.checkOut }]));
 }
 
+/**
+ * After a pricing run, computes the group's routes and saves them under the input hash, the same
+ * record the Routes page reads, so the trip opens with routes ready. Does nothing while a city still
+ * lacks lodging or daily spend (routes stay blocked). Never throws: a failure is logged and the run is unaffected.
+ */
+export async function saveRoutesAfterRun(
+  store: Parameters<typeof engineResultForHash>[0] & Loader,
+  input: { tripId: string; requestedBy: string | null },
+  now: Date,
+  log: (message: string) => void = (m) => console.error(m),
+): Promise<void> {
+  try {
+    const built = buildEngineInput(await loadEngineSnapshot(store, input.tripId), now);
+    if (!built.ok || built.missingCityCosts.length > 0) return;
+    await engineResultForHash(store, { tripId: input.tripId, input: built.input, hash: hashEngineInput(built.input), createdBy: input.requestedBy });
+  } catch (error) {
+    log(`saving routes after pricing failed for trip ${input.tripId}: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
+}
+
 /** The Anthropic Messages API over fetch; this is the slice `createDailySpendProvider` needs. */
 function anthropicClient(apiKey: string): SpendClient {
   return {
@@ -114,7 +134,8 @@ function anthropicClient(apiKey: string): SpendClient {
           headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
           body: JSON.stringify(params),
         });
-        if (!res.ok) throw new Error(`Anthropic request failed with status ${res.status}`);
+        // The status rides on the error so the provider can tell a rejected key from a flaky call.
+        if (!res.ok) throw Object.assign(new Error(`Anthropic request failed with status ${res.status}`), { status: res.status });
         return (await res.json()) as Awaited<ReturnType<SpendClient["messages"]["create"]>>;
       },
     },
@@ -156,9 +177,11 @@ export async function runTripPricing(input: { tripId: string; reason: RunReason;
     now,
   };
   // Alerts compare what each member sees before and after this run; they never affect the run.
-  return withPriceAlerts(
+  const outcome = await withPriceAlerts(
     { loadSnapshot: () => loadEngineSnapshot(loader, input.tripId), insert: (rows) => pricing.insertPriceNotifications(rows), now, log: (m) => console.error(m) },
     input.tripId,
     () => priceTrip(deps, input),
   );
+  if (outcome.status === "succeeded" || outcome.status === "partial") await saveRoutesAfterRun(loader, input, now());
+  return outcome;
 }

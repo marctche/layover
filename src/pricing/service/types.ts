@@ -54,6 +54,8 @@ export interface PricingDeps {
   fx: FxProvider;
   caps: Caps;
   now?: () => Date;
+  /** Waits before a retry (default 2 s). Tests pass a no-op. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export type PartState = "priced" | "missing" | "not_run";

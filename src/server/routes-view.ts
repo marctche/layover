@@ -16,7 +16,7 @@ import { requireMember, requireUser } from "./access";
 import { ENGINE_VERSION, HOME_ID, buildEngineInput, hashEngineInput, type CityCostPick, type EngineInputIssue } from "./engine-input";
 import { ServiceError } from "./errors";
 import { labAskInput, parseInput, tripScopedInput } from "./schemas";
-import { loadEngineSnapshot } from "./scenarios";
+import { engineResultForHash, loadEngineSnapshot } from "./scenarios";
 import type { Services } from "./workspace";
 import { getTripWorkspaceView, type TripWorkspaceView } from "./workspace-views";
 
@@ -324,12 +324,6 @@ function routeView(route: RoutePlan, labels: AlternativeLabel[], l: Loaded, view
   };
 }
 
-function isEngineResult(v: unknown): v is RouteOptionsResult {
-  if (!v || typeof v !== "object") return false;
-  const r = v as { ok?: unknown; alternatives?: unknown; errors?: unknown };
-  return r.ok === true ? Array.isArray(r.alternatives) : r.ok === false && Array.isArray(r.errors);
-}
-
 /**
  * The engine result for this viewer. A group-wide input is saved to `route_scenarios` by its
  * hash (which covers the quote and city-cost values used) and reused when the hash matches.
@@ -338,20 +332,7 @@ function isEngineResult(v: unknown): v is RouteOptionsResult {
  */
 async function engineResultFor(store: Services, tripId: string, userId: string, l: Loaded): Promise<RouteOptionsResult> {
   if (l.sharedHash === null) return generateRouteOptions(l.engineInput);
-  const saved = await store.findScenario(tripId, ENGINE_VERSION, l.sharedHash);
-  if (saved && isEngineResult(saved.result)) return saved.result;
-  const result = generateRouteOptions(l.engineInput);
-  if (saved) return result; // unreadable saved row: serve a fresh run, leave the row alone
-  try {
-    await store.insertScenario({ tripId, engineVersion: ENGINE_VERSION, inputHash: l.sharedHash, input: l.engineInput, result, ok: result.ok, createdBy: userId });
-  } catch (error) {
-    // Saving is a cache: a failed write (a concurrent identical insert, a missing secret key,
-    // a database hiccup) must not take the routes page down. The fresh result is still correct.
-    if (!(error instanceof ServiceError && error.code === "conflict")) {
-      console.error("route scenario save failed", { tripId, error: error instanceof Error ? error.message : "unknown" });
-    }
-  }
-  return result;
+  return engineResultForHash(store, { tripId, input: l.engineInput, hash: l.sharedHash, createdBy: userId });
 }
 
 function rejectionLines(r: RejectionSummary): RejectionLine[] {

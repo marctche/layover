@@ -16,6 +16,7 @@ import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
 import { cacheKey, type SearchCache } from "../serpapi/cache";
 import type { SearchParams } from "../serpapi/client";
+import { KEY_REJECTED } from "../daily-spend/claude";
 import type { CityProgress, PartState, PricingDeps, PricingOutcome, PricingRequest, PricingTrip, RunProgress, StayDates } from "./types";
 
 export const FLIGHTS_PROVIDER = "serpapi_google_flights";
@@ -25,6 +26,9 @@ export const DAILY_SPEND_PROVIDER = "claude_web_search";
 export const QUOTE_TTL_MS = 36 * 3600 * 1000;
 /** A cached SerpApi response is reused for this long. */
 export const PROVIDER_CACHE_MS = 24 * 3600 * 1000;
+/** A failed provider call is retried once after this wait. */
+export const RETRY_BACKOFF_MS = 2000;
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 const plus = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
@@ -148,16 +152,32 @@ async function priceLodging(
     return "not_run";
   }
   let fetched: { text: string; fetchedAt: string } | null = hit;
-  const result = await priceCityHotels(query, {
-    search: async (p) => {
-      if (fetched) return fetched;
-      spend();
-      fetched = await deps.search(p);
-      return fetched;
-    },
-  });
+  let rejectedStatus: number | null = null;
+  const attempt = () =>
+    priceCityHotels(query, {
+      search: async (p) => {
+        if (fetched) return fetched;
+        spend();
+        try {
+          fetched = await deps.search(p);
+        } catch (err) {
+          const m = /HTTP (401|403)\b/.exec(err instanceof Error ? err.message : "");
+          if (m) rejectedStatus = Number(m[1]);
+          throw err;
+        }
+        return fetched;
+      },
+    });
+  let result = await attempt();
+  // One retry for a failed provider call. It is a paid call, so it needs room under the caps; a
+  // rejected key is not retried.
+  if (!result.ok && result.reason === "provider_error" && rejectedStatus === null && !hit && remaining() >= 1) {
+    await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
+    fetched = null;
+    result = await attempt();
+  }
   if (!result.ok) {
-    state.notes.push(`hotels: ${result.reason}`);
+    state.notes.push(rejectedStatus !== null ? `hotels: ${KEY_REJECTED} (status ${rejectedStatus})` : `hotels: ${result.reason}`);
     return "missing";
   }
   if (!hit && fetched) {
@@ -210,9 +230,19 @@ async function priceDailySpend(
   if (cached) {
     amounts = { currency: cached.currency, low: cached.lowMinor, mid: cached.midMinor, high: cached.highMinor, fetchedAt: cached.fetchedAt };
   } else {
-    const res = await deps.dailySpend.estimate({ city: place.label, year });
-    // A request that was answered from the provider's own cache cost nothing.
-    if (res.status !== "ok" || !res.cached) spend();
+    const ask = async () => {
+      const r = await deps.dailySpend.estimate({ city: place.label, year });
+      // A request that was answered from the provider's own cache cost nothing.
+      if (r.status !== "ok" || !r.cached) spend();
+      return r;
+    };
+    let res = await ask();
+    // One retry for a failed call (a paid request, so it needs room under the caps). A rejected key
+    // is not retried.
+    if (res.status !== "ok" && !res.reason.startsWith(KEY_REJECTED) && remaining() >= 1) {
+      await (deps.sleep ?? defaultSleep)(RETRY_BACKOFF_MS);
+      res = await ask();
+    }
     if (res.status !== "ok") {
       state.notes.push(`daily spend: ${res.reason}`);
       return "missing";

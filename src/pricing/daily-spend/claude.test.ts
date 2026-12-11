@@ -120,4 +120,22 @@ describe("daily spend provider", () => {
     const r = await createDailySpendProvider({ client, cache: memoryCache().cache, now }).estimate(req);
     expect(r).toMatchObject({ status: "missing" });
   });
+
+  it("names a rejected key instead of saying the request failed", async () => {
+    for (const status of [401, 403]) {
+      const { client } = fakeClient(() => {
+        throw Object.assign(new Error(`Anthropic request failed with status ${status}`), { status });
+      });
+      const p = createDailySpendProvider({ client, cache: memoryCache().cache, now });
+      expect(await p.estimate(req)).toEqual({ status: "missing", reason: `provider rejected the key (status ${status})` });
+    }
+  });
+
+  it("keeps other request failures generic", async () => {
+    const { client } = fakeClient(() => {
+      throw Object.assign(new Error("boom"), { status: 500 });
+    });
+    const p = createDailySpendProvider({ client, cache: memoryCache().cache, now });
+    expect(await p.estimate(req)).toEqual({ status: "missing", reason: "Claude request failed" });
+  });
 });

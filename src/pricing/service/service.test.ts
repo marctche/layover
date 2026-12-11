@@ -119,6 +119,7 @@ interface Harness {
   calls: SearchParams[];
   spend: ReturnType<typeof fakeDailySpend>;
 }
+const sleeps: number[] = [];
 function harness(opts: {
   rates?: number[] | ((params: SearchParams) => number[]);
   caps?: Partial<PricingDeps["caps"]>;
@@ -151,6 +152,7 @@ function harness(opts: {
     fx,
     caps: { perTrip: 100, globalDaily: 1000, ...opts.caps },
     now: () => NOW,
+    sleep: async (ms) => void sleeps.push(ms),
   };
   return { deps, mem, calls, spend };
 }
@@ -389,5 +391,89 @@ describe("run record", () => {
     h.deps.loadTrip = async () => null;
     await expect(priceTrip(h.deps, request)).rejects.toThrow(/trip/i);
     expect(h.mem.runs).toHaveLength(0);
+  });
+});
+
+describe("retry once", () => {
+  const flaky = (failures: Record<string, number>) => {
+    const left = { ...failures };
+    return fakeDailySpend((city) => ((left[city] ?? 0) > 0 ? (left[city]!--, { status: "missing", reason: "Claude request failed" } as DailySpendResult) : undefined));
+  };
+
+  it("retries a failed daily spend once after a short wait and counts the paid retry", async () => {
+    sleeps.length = 0;
+    const spend = flaky({ "Rome, Italy": 1 });
+    const h = harness({ dailySpend: spend });
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.dailySpend).toBe("priced");
+    expect(spend.asked.filter((c) => c === "Rome, Italy")).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+    // 3 cities of Claude requests plus one retry, on top of the flights and hotels searches.
+    const searches = h.calls.length;
+    expect(out.searchesUsed).toBe(searches + CITIES.length + 1);
+  });
+
+  it("marks daily spend missing after the second failure, and does not retry a third time", async () => {
+    sleeps.length = 0;
+    const spend = flaky({ "Rome, Italy": 5 });
+    const h = harness({ dailySpend: spend });
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome).toMatchObject({ dailySpend: "missing" });
+    expect(spend.asked.filter((c) => c === "Rome, Italy")).toHaveLength(2);
+  });
+
+  it("does not retry a rejected key and puts the status in the note", async () => {
+    sleeps.length = 0;
+    const spend = fakeDailySpend(() => ({ status: "missing", reason: "provider rejected the key (status 401)" }));
+    const h = harness({ dailySpend: spend });
+    const out = await priceTrip(h.deps, request);
+    expect(spend.asked).toHaveLength(CITIES.length);
+    expect(sleeps).toEqual([]);
+    expect(progressOf(out).cities.rome?.notes).toContain("daily spend: provider rejected the key (status 401)");
+  });
+
+  it("does not retry when the cap leaves no room", async () => {
+    sleeps.length = 0;
+    // Learn how many paid calls precede Barcelona's Claude request, then allow exactly that request.
+    let before = -1;
+    const probe = harness({ dailySpend: fakeDailySpend() });
+    const asked = probe.deps.dailySpend.estimate.bind(probe.deps.dailySpend);
+    probe.deps.dailySpend = { estimate: (r) => ((before = before < 0 ? probe.calls.length : before), asked(r)) };
+    await priceTrip(probe.deps, request);
+
+    const spend = flaky({ "Barcelona, Spain": 1 });
+    const tight = harness({ dailySpend: spend, caps: { perTrip: before + 1 } });
+    const out = await priceTrip(tight.deps, request);
+    expect(spend.asked.filter((c) => c === "Barcelona, Spain")).toHaveLength(1);
+    expect(progressOf(out).cities.barcelona?.dailySpend).toBe("missing");
+  });
+
+  it("retries a failed hotels search once and then prices the city", async () => {
+    sleeps.length = 0;
+    const h = harness();
+    const base = h.deps.search;
+    let failed = false;
+    h.deps.search = async (p) => {
+      if (p.engine === "google_hotels" && p.q?.includes("Rome") && !failed) {
+        failed = true;
+        throw new Error("boom");
+      }
+      return base(p);
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(progressOf(out).cities.rome?.lodging).toBe("priced");
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it("does not retry hotels on a rejected key and says why", async () => {
+    sleeps.length = 0;
+    const h = harness();
+    h.deps.search = async (p) => {
+      if (p.engine === "google_hotels") throw new Error("HTTP 403");
+      return fakeSearch().search(p);
+    };
+    const out = await priceTrip(h.deps, request);
+    expect(sleeps).toEqual([]);
+    expect(progressOf(out).cities.rome?.notes).toContain("hotels: provider rejected the key (status 403)");
   });
 });

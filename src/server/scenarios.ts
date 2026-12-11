@@ -1,6 +1,7 @@
 // Runs the route engine on a saved trip and keeps the result.
 import { generateRouteOptions } from "@/domain";
 import type { RouteOptionsResult } from "@/domain";
+import type { TripInput } from "@/domain/trip/types";
 import { requireMember, requireUser } from "./access";
 import { ServiceError } from "./errors";
 import {
@@ -109,4 +110,35 @@ export async function listScenarios(store: Services, raw: unknown, now: Date = n
     currentInputHash: built.ok ? hashEngineInput(built.input) : null,
     currentEngineVersion: ENGINE_VERSION,
   };
+}
+
+function isEngineResult(v: unknown): v is RouteOptionsResult {
+  if (!v || typeof v !== "object") return false;
+  const r = v as { ok?: unknown; alternatives?: unknown; errors?: unknown };
+  return r.ok === true ? Array.isArray(r.alternatives) : r.ok === false && Array.isArray(r.errors);
+}
+
+/**
+ * The engine result for a group-wide input, reused from `route_scenarios` by its hash or computed
+ * and saved. The one code path the Routes page and the post-pricing save both use. A failed save
+ * is logged and never thrown: saving is a cache, and the fresh result is still correct.
+ */
+export async function engineResultForHash(
+  store: Pick<PlanningStore, "findScenario" | "insertScenario">,
+  p: { tripId: string; input: TripInput; hash: string; createdBy: string | null },
+): Promise<RouteOptionsResult> {
+  const saved = await store.findScenario(p.tripId, ENGINE_VERSION, p.hash);
+  if (saved && isEngineResult(saved.result)) return saved.result;
+  const result = generateRouteOptions(p.input);
+  if (saved) return result; // unreadable saved row: serve a fresh run, leave the row alone
+  try {
+    await store.insertScenario({ tripId: p.tripId, engineVersion: ENGINE_VERSION, inputHash: p.hash, input: p.input, result, ok: result.ok, createdBy: p.createdBy });
+  } catch (error) {
+    // A failed write (a concurrent identical insert, a missing secret key, a database hiccup)
+    // must not take the caller down.
+    if (!(error instanceof ServiceError && error.code === "conflict")) {
+      console.error("route scenario save failed", { tripId: p.tripId, error: error instanceof Error ? error.message : "unknown" });
+    }
+  }
+  return result;
 }

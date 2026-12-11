@@ -8,6 +8,7 @@ import { swapInLiveLab } from "@/ui/v11/page";
 import { MemoryDb } from "../../tests/helpers/memory-store";
 import { ServiceError } from "./errors";
 import { setOwnBudgetAmount } from "./planning";
+import { saveRoutesAfterRun } from "./pricing-run";
 import { applyLabAsk, getLabView, getRoutesView, type LabOutcome, type RouteView } from "./routes-view";
 import type { QuoteRow } from "./store";
 import { createTripSetup, saveMyRankingBoard } from "./workspace";
@@ -539,5 +540,38 @@ describe("v11 Routes and Lab payloads", () => {
     const live = swapInLiveLab(html);
     expect(live).toBe('<script src="lab-live.js"></script>');
     expect(html).toContain("prototype-facts.js");
+  });
+});
+
+describe("saveRoutesAfterRun", () => {
+  it("saves the group routes under the input hash so the first open reads them without computing", async () => {
+    const { A, tripId } = await world();
+    const logs: string[] = [];
+    await saveRoutesAfterRun(A, { tripId, requestedBy: null }, NOW, (m) => logs.push(m));
+    expect(logs).toEqual([]);
+    expect(await A.listScenarios(tripId)).toHaveLength(1);
+
+    const insert = vi.fn(A.insertScenario);
+    const view = await ready(getRoutesView({ ...A, insertScenario: insert }, { tripId }, NOW));
+    expect(view.routes.length).toBeGreaterThan(0);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing while a city still lacks a price, and never throws", async () => {
+    const { db, A, tripId } = await world();
+    db.data(tripId).cityCosts.length = 0;
+    await saveRoutesAfterRun(A, { tripId, requestedBy: null }, NOW, () => {});
+    expect(await A.listScenarios(tripId)).toHaveLength(0);
+
+    const logs: string[] = [];
+    const broken = { ...A, getTrip: async () => { throw new Error("db down"); } };
+    await expect(saveRoutesAfterRun(broken as typeof A, { tripId, requestedBy: null }, NOW, (m) => logs.push(m))).resolves.toBeUndefined();
+    expect(logs[0]).toMatch(/failed/);
+  });
+
+  it("a failed save is logged by the engine path and does not fail the call", async () => {
+    const { A, tripId } = await world();
+    const failing = { ...A, insertScenario: async () => { throw new Error("SUPABASE_SECRET_KEY missing"); } };
+    await expect(saveRoutesAfterRun(failing, { tripId, requestedBy: null }, NOW, () => {})).resolves.toBeUndefined();
   });
 });

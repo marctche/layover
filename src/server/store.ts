@@ -299,7 +299,8 @@ export interface PlanningStore {
     input: unknown;
     result: unknown;
     ok: boolean;
-    createdBy: string;
+    /** Null when the server saved it after a pricing run, with no member acting. */
+    createdBy: string | null;
   }): Promise<ScenarioRow>;
 }
 
