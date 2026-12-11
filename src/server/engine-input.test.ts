@@ -27,6 +27,7 @@ function quote(over: Partial<QuoteRow> = {}): QuoteRow {
     currency: "USD",
     adults: 1,
     source: "manual",
+    scope: "shared",
     provider: null,
     fetchedAt: "2026-11-09T00:00:00Z",
     expiresAt: null,
