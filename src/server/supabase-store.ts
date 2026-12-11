@@ -30,7 +30,7 @@ import type {
 
 // Database errors are translated to ServiceError codes. Raw messages are not passed on,
 // because they can name tables, constraints and policies.
-function fail(error: PostgrestError): never {
+export function fail(error: PostgrestError): never {
   if (error.message === "invite_invalid") throw new ServiceError("invite_invalid");
   if (error.message === "already_member") throw new ServiceError("already_member");
   if (error.message === "cannot_remove_self") throw new ServiceError("invalid_input");
@@ -54,22 +54,22 @@ function fail(error: PostgrestError): never {
   }
 }
 
-type Row = Record<string, unknown>;
-type Result = { data: unknown; error: PostgrestError | null };
+export type Row = Record<string, unknown>;
+export type Result = { data: unknown; error: PostgrestError | null };
 
 // The client is untyped (no generated types), so rows are checked here as plain records.
-function must(result: Result): Row {
+export function must(result: Result): Row {
   if (result.error) fail(result.error);
   if (result.data === null || result.data === undefined) throw new ServiceError("internal");
   return result.data as Row;
 }
 
-function mustList(result: Result): Row[] {
+export function mustList(result: Result): Row[] {
   if (result.error) fail(result.error);
   return (result.data ?? []) as Row[];
 }
 
-function optional(result: Result): Row | null {
+export function optional(result: Result): Row | null {
   if (result.error) fail(result.error);
   return (result.data as Row | null) ?? null;
 }
@@ -176,13 +176,14 @@ const toQuote = (r: Row): QuoteRow => ({
   currency: r.currency as string,
   adults: r.adults as number,
   source: r.source as QuoteRow["source"],
+  scope: ((r.scope as string | null) ?? "shared") as QuoteRow["scope"],
   provider: (r.provider as string | null) ?? null,
   fetchedAt: r.fetched_at as string,
   expiresAt: (r.expires_at as string | null) ?? null,
   createdBy: (r.created_by as string | null) ?? null,
 });
 const QUOTE_COLUMNS =
-  "id, kind, mode, from_destination_id, to_destination_id, return_from_destination_id, origin_airport, destination_airport, duration_minutes, return_minutes, amount_minor, currency, adults, source, provider, fetched_at, expires_at, created_by";
+  "id, kind, mode, from_destination_id, to_destination_id, return_from_destination_id, origin_airport, destination_airport, duration_minutes, return_minutes, amount_minor, currency, adults, source, scope, provider, fetched_at, expires_at, created_by";
 
 const toScenario = (r: Row): ScenarioRow => ({
   id: r.id as string,
@@ -727,6 +728,7 @@ export function createSupabaseStore(db: SupabaseClient): Store & PlanningStore &
             expires_at: q.expiresAt,
             // The database accepts only manual here, whatever the caller sends.
             source: "manual",
+            scope: q.scope ?? "shared",
             created_by: q.createdBy,
           })
           .select(QUOTE_COLUMNS)
