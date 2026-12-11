@@ -1,6 +1,6 @@
 import { createServerDb } from "@/db/server";
 import { groupAlertsForBell, type BellEntry } from "@/server/price-alerts";
-import { refreshPanel, type RefreshPanel } from "@/server/pricing-refresh";
+import { countsAgainstLimit, refreshPanel, type RefreshPanel } from "@/server/pricing-refresh";
 import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
 
@@ -32,7 +32,7 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
     ]);
     return {
       alerts: groupAlertsForBell(alerts.filter((a) => a.tripId === tripId)),
-      panel: refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual?.createdAt ?? null, now }),
+      panel: refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }),
     };
   } catch {
     return null;

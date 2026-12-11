@@ -297,6 +297,7 @@
     });
   }
 
+  var goGate = null;
   function bindFooterActions() {
     var saveBtn = $('#save-btn');
     var resetBtn = $('#reset-btn');
@@ -312,6 +313,7 @@
         saveBtn.disabled = true;
         post('rank', { loveIt: ids('love'), sure: ids('sure'), pass: ids('pass') }).then(function () {
           SAVED = cloneBoard(state);
+          if (goGate) { goGate.hidden = false; goGate.style.display = ''; goGate = null; }
           dirty = false;
           updateStatus();
           C.toast('Ranking saved for ' + T.name, 'check');
@@ -371,7 +373,11 @@
         post('advance').then(function () { g.location.href = href; }).catch(function (err) { C.toast(err.message, 'info'); });
       });
     } else if (LR.stage === 'suggest_and_rate') {
-      go.hidden = true;
+      go.hidden = true; go.style.display = 'none';
+    } else if (LR.stage === 'rank_cities' && !LR.viewerRanked) {
+      /* A member moves on to routes only after saving their own ranking. */
+      go.hidden = true; go.style.display = 'none';
+      goGate = go;
     }
   }
 

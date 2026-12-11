@@ -997,7 +997,7 @@
 
   /* notifications */
   function renderNotes() {
-    $('#notes').innerHTML = T.notifications.map(function (n, i) {
+    $('#notes').innerHTML = !T.notifications.length ? '<li class="note-empty">No price changes yet</li>' : T.notifications.map(function (n, i) {
       return '<li><a class="note' + (n.unread ? ' is-unread' : '') + '" href="#city-' + n.city + '" data-note="' + i + '">' +
         avatar(n.who) + '<span><span class="note__text">' + (n.unread ? '<span class="sr">New: </span>' : '') + n.text + '</span>' +
         '<span class="note__when">' + n.when + '</span></span><span class="note__dot" aria-hidden="true"></span></a></li>';

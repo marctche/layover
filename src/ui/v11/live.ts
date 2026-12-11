@@ -90,6 +90,10 @@ export interface LiveTrip {
   fixedEvents: { label: string; date: string; cityCode: string }[];
   /** Members who have not finished ranking; empty outside the Rank stage. */
   waitingOn: string[];
+  /** Optional cities there are to rank. */
+  rankableCount: number;
+  /** The viewer has saved their own ranking. */
+  viewerRanked: boolean;
 }
 
 export function buildLiveTrip(
@@ -171,6 +175,8 @@ export function buildLiveTrip(
         return at >= 0 ? [{ label: e.label, date: e.date, cityCode: codes[at]! }] : [];
       }),
     waitingOn: view.waitingOn,
+    rankableCount: view.rankableCount,
+    viewerRanked: view.viewerRanked,
   };
   return { live };
 }
@@ -189,6 +195,8 @@ export interface LiveRank {
   /** Members who have not ranked every optional city yet. */
   waitingOn: string[];
   readyForRoutes: boolean;
+  /** The viewer has saved their own ranking. */
+  viewerRanked: boolean;
 }
 
 const ZONE_KEY: Record<string, "love" | "sure" | "pass"> = { love_it: "love", sure: "sure", pass: "pass" };
@@ -209,6 +217,7 @@ export function buildLiveRank(view: TripWorkspaceView, live: LiveTrip): LiveRank
     board,
     waitingOn: view.waitingOn,
     readyForRoutes: view.readyForRoutes,
+    viewerRanked: view.viewerRanked,
   };
 }
 

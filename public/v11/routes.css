@@ -443,3 +443,5 @@
 .route-leg-row > span:first-child { flex: 1 1 auto; }
 .route-price-form { flex-basis: 100%; display: flex; gap: 6px; align-items: center; }
 .route-price-form input { width: 120px; padding: 4px 8px; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; }
+
+.note-empty { padding: 14px 10px; font-size: var(--t-sm); color: var(--muted-fg); list-style: none; }

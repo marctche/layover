@@ -1,9 +1,12 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requestOrigin } from "@/app/_lib/request";
 import {
+  PENDING_INVITE_COOKIE,
   createRequestServices,
+  resolvePostSignIn,
   ServiceError,
   signInWithMagicLink,
   startGoogleSignIn,
@@ -51,5 +54,11 @@ export async function verifyCodeAction(_prev: VerifyState, formData: FormData): 
         : "That code did not work. Check it, or send a new one.";
     return { error: message };
   }
-  redirect(`/auth/continue?next=${encodeURIComponent(text(formData.get("next")) ?? "")}`);
+  // Decide the destination here. Redirecting a server action to /auth/continue makes Next re-request
+  // it with POST, and that route only answers GET. Same logic, same rule: this never joins a trip.
+  const jar = await cookies();
+  const { store } = await createRequestServices();
+  const { path, clearPending } = await resolvePostSignIn(store, text(formData.get("next")), jar.get(PENDING_INVITE_COOKIE)?.value);
+  if (clearPending) jar.set(PENDING_INVITE_COOKIE, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax" });
+  redirect(path);
 }

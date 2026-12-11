@@ -539,3 +539,5 @@ main.page { padding-top: var(--hero-top); }
 .delta-card__dates span { display: block; }
 .delta-card__dates .delta-card__nights { margin-top: 2px; font-size: var(--t-sm); font-weight: 400; color: var(--muted-fg); }
 .leg-row__dur { margin-left: 10px; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
+
+.note-empty { padding: 14px 10px; font-size: var(--t-sm); color: var(--muted-fg); list-style: none; }

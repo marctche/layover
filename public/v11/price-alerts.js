@@ -44,13 +44,34 @@
       btn.disabled = true;
       note.textContent = 'Again at ' + new Date(P.availableAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     }
+    var base = '/api/v11/trips/' + encodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()) + '/refresh';
+    var json = function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); };
+    function fail(msg) { btn.disabled = false; note.textContent = msg; }
+    /* The run starts after the 202, so a failed start only shows in the run's own status. */
+    function watch(before, tries) {
+      if (tries > 30) return fail('Refresh did not start. Try again.');
+      setTimeout(function () {
+        fetch(base, { credentials: 'same-origin' }).then(json).then(function (res) {
+          var run = res.ok && res.body.run;
+          if (run && run.id !== before) {
+            if (run.status === 'failed') return fail('Refresh failed. Try again.');
+            if (run.status === 'succeeded' || run.status === 'partial') { note.textContent = 'Prices updated. Reload to see them.'; return; }
+          }
+          watch(before, tries + 1);
+        }).catch(function () { watch(before, tries + 1); });
+      }, 3000);
+    }
     btn.addEventListener('click', function () {
       btn.disabled = true;
       note.textContent = 'Starting';
-      fetch('/api/v11/trips/' + encodeURIComponent((g.LAYOVER_URLS.trip.split('/').pop())) + '/refresh', { method: 'POST', credentials: 'same-origin' })
-        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); })
-        .then(function (res) { note.textContent = res.ok ? 'Refreshing, new prices in a few minutes' : (res.body.error || 'Could not refresh'); })
-        .catch(function () { btn.disabled = false; note.textContent = 'Could not refresh'; });
+      fetch(base, { credentials: 'same-origin' }).then(json).then(function (cur) {
+        var before = cur.ok && cur.body.run ? cur.body.run.id : null;
+        return fetch(base, { method: 'POST', credentials: 'same-origin' }).then(json).then(function (res) {
+          if (!res.ok) return fail(res.body.error || 'Could not refresh');
+          note.textContent = 'Refreshing, new prices in a few minutes';
+          watch(before, 0);
+        });
+      }).catch(function () { fail('Could not refresh'); });
     });
     meta.appendChild(btn);
     meta.appendChild(note);

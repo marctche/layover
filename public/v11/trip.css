@@ -863,3 +863,5 @@ main.page { padding-top: var(--hero-top); }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation: none !important; }
   .menu, .popover, .tooltip, .toast { transform: none !important; }
 }
+
+.note-empty { padding: 14px 10px; font-size: var(--t-sm); color: var(--muted-fg); list-style: none; }

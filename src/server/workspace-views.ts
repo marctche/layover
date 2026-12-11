@@ -177,6 +177,10 @@ export interface TripWorkspaceView {
   /** Everyone has ranked, so the group could compare routes. The coordinator still decides. */
   readyForRoutes: boolean;
   waitingOn: string[];
+  /** Optional cities there are to rank (accepted, not pinned). */
+  rankableCount: number;
+  /** The viewer has saved a full ranking (true when there is nothing to rank). */
+  viewerRanked: boolean;
   notifications: NotificationItem[];
   pendingRequests: { kind: "country" | "city" | "fixed_event"; id: string; label: string; byName: string }[];
   fixedEvents: { id: string; label: string; date: string; cityName: string; status: "suggested" | "accepted" }[];
@@ -419,6 +423,8 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
     nextSteps,
     readyForRoutes,
     waitingOn,
+    rankableCount: rankable.length,
+    viewerRanked: rankable.length === 0 || hasRanked(viewerId),
     notifications,
     // Requests are listed for everyone (open collaboration); only the coordinator can act on them.
     pendingRequests,
