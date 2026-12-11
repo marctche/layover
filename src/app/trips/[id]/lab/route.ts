@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { createRequestServices, getLabView, getRoutesView } from "@/server";
-import { buildLiveLab } from "@/ui/v11/live-routes";
-import { stillPricingNames } from "@/ui/v11/still-pricing";
+import { buildLiveLab, buildLiveRoutes } from "@/ui/v11/live-routes";
+import { loadRunGaps, stillPricingNames } from "@/ui/v11/still-pricing";
 import { loadTripPage } from "@/ui/v11/trip-page";
 import { renderPage, urlsFor } from "@/ui/v11/page";
 
@@ -18,14 +18,18 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/trips/[id]/l
   const ready = routes.availability.state === "ready" ? routes.availability.routes : [];
   const n = Math.min(Math.max(Number.parseInt(raw, 10) || 1, 1), Math.max(ready.length, 1));
   const picked = ready[n - 1];
+  const still = await stillPricingNames(id);
+  // When there are no routes to try changes on, the Lab says the same thing the Routes page does.
+  const explain = buildLiveRoutes(routes, live, still, await loadRunGaps(id));
   const lab = picked
-    ? buildLiveLab(await getLabView(store, { tripId: id }, picked.id), live, n, ready.length, await stillPricingNames(id))
+    ? buildLiveLab(await getLabView(store, { tripId: id }, picked.id), live, n, ready.length, still)
     : buildLiveLab(
-        { chrome: routes.chrome, state: "unavailable", message: routes.availability.state === "waiting" ? "Routes appear here once everyone has ranked their cities." : "Routes are not ready yet. Open Routes to see what is missing.", baseline: null, cities: [], suggestions: [], hasBudget: false, currency: routes.chrome.currency },
+        { chrome: routes.chrome, state: "unavailable", message: explain.message ?? "Routes are not ready yet.", baseline: null, cities: [], suggestions: [], hasBudget: false, currency: routes.chrome.currency },
         live,
         n,
         0,
-        [],
+        still,
+        explain,
       );
   return renderPage("lab", { urls: urlsFor(id), live: { trip: live, lab }, title: live.name, allFlags: true });
 }

@@ -4,6 +4,7 @@ import { formatDateSpan, formatDuration, formatNights, formatWhole, SOURCE_LABEL
 import { money } from "@/domain/money/money";
 import type { PriceSource } from "@/domain/trip/types";
 import type { LabOutcome, LabPageView, LabSuggestion, RouteView, RoutesAvailability, RoutesPageView } from "@/server";
+import { describeRunGaps, flightGapText, type RunGaps } from "@/server/pricing-gaps";
 import type { LiveTrip } from "./live";
 
 // The Routes and Lab payloads for window.LAYOVER_LIVE. Everything is built from the viewer's own
@@ -77,8 +78,12 @@ export interface LiveRoutes {
   /** What the page says when there are no routes to show. */
   message: string | null;
   details: string[];
-  /** Cities with no saved price, with a link to enter one. */
-  gaps: { name: string; text: string; href: string }[];
+  /** Cities with no saved price. */
+  gaps: { name: string; text: string }[];
+  /** What the last pricing run could not price, in plain words (daily spend, lodging, flight count). */
+  notes: string[];
+  /** The flights that came back empty, one line each. */
+  flightLines: string[];
   stillPricing: string[];
   routes: LiveRoute[];
   currency: string;
@@ -159,13 +164,18 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
 }
 
 function empty(state: RoutesAvailability["state"], over: Partial<LiveRoutes> = {}): LiveRoutes {
-  return { state, message: null, details: [], gaps: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
+  return { state, message: null, details: [], gaps: [], notes: [], flightLines: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
 }
 
 const CATEGORY_TEXT = { lodging: "lodging", daily_spend: "daily spend" } as const;
 
-export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[]): LiveRoutes {
+export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[], run: RunGaps | null = null): LiveRoutes {
   const a = view.availability;
+  const nameById = new Map(Object.values(live.cities).map((c) => [c.destId, c.name]));
+  const nameOf = (id: string) => nameById.get(id) ?? id;
+  // Plain words on what the last run could not price. Cities are limited to the ones still missing now.
+  const flightLines = run ? run.flightGaps.flatMap((g) => flightGapText(g, nameOf) ?? []) : [];
+  const runNotes = (still: { dailySpend: string[]; lodging: string[] }) => (run ? describeRunGaps(run, nameOf, still) : []);
   const base = { stillPricing, currency: view.chrome.currency };
   switch (a.state) {
     case "locked":
@@ -175,17 +185,18 @@ export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPrici
     case "setup":
       return empty("setup", { ...base, message: "Routes need a little more setup.", details: a.issues });
     case "no_prices":
-      return empty("no_prices", { ...base, message: stillPricing.length ? "Prices are still coming in." : "No flight prices are saved yet. Add a price or ask the coordinator to refresh." });
-    case "missing_prices":
+      return empty("no_prices", { ...base, notes: runNotes({ dailySpend: [], lodging: [] }), flightLines, message: stillPricing.length ? "Prices are still coming in." : "No flight prices are saved yet." });
+    case "missing_prices": {
+      const daily = a.gaps.filter((g) => g.categories.includes("daily_spend")).map((g) => g.cityId);
+      const lodging = a.gaps.filter((g) => g.categories.includes("lodging")).map((g) => g.cityId);
       return empty("missing_prices", {
         ...base,
-        message: stillPricing.length ? "Some prices are still coming in." : "Some cities have no saved price yet, so routes would be guesses.",
-        gaps: a.gaps.map((g) => ({
-          name: g.name,
-          text: `No ${g.categories.map((c) => CATEGORY_TEXT[c]).join(" or ")} price for ${g.name}`,
-          href: `/trips/${encodeURIComponent(view.chrome.tripId)}/cities/${encodeURIComponent(g.cityId)}`,
-        })),
+        message: stillPricing.length ? "Some prices are still coming in." : "Routes need a price for every city first.",
+        gaps: a.gaps.map((g) => ({ name: g.name, text: `No ${g.categories.map((c) => CATEGORY_TEXT[c]).join(" or ")} price for ${g.name}` })),
+        notes: runNotes({ dailySpend: daily, lodging }),
+        flightLines,
       });
+    }
     case "none":
       return empty("none", { ...base, message: a.message, details: a.dropOptions.map((d) => `Without ${d.name}: ${d.feasibleCount} ${d.feasibleCount === 1 ? "route fits" : "routes fit"}`) });
     case "ready":
@@ -196,6 +207,8 @@ export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPrici
         currency: a.currency,
         lodgingIncluded: a.lodgingIncluded,
         oldest: a.oldestQuoteAt ? `Oldest saved quote ${day(a.oldestQuoteAt.slice(0, 10))}` : null,
+        notes: runNotes({ dailySpend: [], lodging: [] }),
+        flightLines,
       });
   }
 }
@@ -237,9 +250,11 @@ export interface LiveLab {
   currency: string;
   hasBudget: boolean;
   stillPricing: string[];
+  /** Why there is nothing to try yet: the same account of what is missing the Routes page gives. Null when the Lab is ready. */
+  explain: LiveRoutes | null;
 }
 
-export function buildLiveLab(view: LabPageView, live: LiveTrip, routeN: number, routeCount: number, stillPricing: string[]): LiveLab {
+export function buildLiveLab(view: LabPageView, live: LiveTrip, routeN: number, routeCount: number, stillPricing: string[], explain: LiveRoutes | null = null): LiveLab {
   const code = codeMap(live);
   return {
     state: view.state,
@@ -252,6 +267,7 @@ export function buildLiveLab(view: LabPageView, live: LiveTrip, routeN: number, 
     currency: view.currency,
     hasBudget: view.hasBudget,
     stillPricing,
+    explain: view.state === "ready" ? null : explain,
   };
 }
 

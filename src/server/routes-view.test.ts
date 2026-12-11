@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { citiesInCountry } from "@/domain/countries/countries";
 import { buildLiveTrip } from "@/ui/v11/live";
 import { buildLiveLab, buildLiveLabOutcome, buildLiveRoutes, headlineCost } from "@/ui/v11/live-routes";
+import { parseRunGaps } from "./pricing-gaps";
 import { swapInLiveLab } from "@/ui/v11/page";
 import { MemoryDb } from "../../tests/helpers/memory-store";
 import { ServiceError } from "./errors";
@@ -478,9 +479,22 @@ describe("v11 Routes and Lab payloads", () => {
     const missing = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, ["Osaka"]);
     expect(missing.state).toBe("missing_prices");
     expect(missing.routes).toEqual([]);
-    expect(missing.gaps).toEqual([{ name: "Osaka", text: "No lodging price for Osaka", href: `/trips/${w.tripId}/cities/${w.osaka}` }]);
+    expect(missing.gaps).toEqual([{ name: "Osaka", text: "No lodging price for Osaka" }]);
     expect(missing.stillPricing).toEqual(["Osaka"]);
     expect(missing.message).toMatch(/still coming in/);
+    // The last run's account of what it could not price, in plain words and never as a prompt to type a price.
+    const run = parseRunGaps({
+      status: "partial",
+      progress: {
+        cities: { [w.osaka]: { lodging: "missing", dailySpend: "missing", notes: [] } },
+        flights: { priced: 6, missing: 6, notRun: 0 },
+        missing: [{ id: `oj:${w.osaka}>${w.osaka}`, kind: "flights", reason: "no_results", detail: "" }],
+      },
+    });
+    const explained = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, [], run);
+    expect(explained.notes).toEqual(["Lodging could not be priced for Osaka.", "6 of 12 flight searches returned no price."]);
+    expect(explained.flightLines).toEqual(["Flight in to Osaka, home from Osaka"]);
+    expect(JSON.stringify(explained)).not.toMatch(/Add a price|href/);
     const none = await world({ prices: false });
     const live2 = buildLiveTrip(await getTripWorkspaceView(none.A, { tripId: none.tripId }), [], "A").live;
     expect(buildLiveRoutes(await getRoutesView(none.A, { tripId: none.tripId }, NOW), live2, []).state).toBe("no_prices");

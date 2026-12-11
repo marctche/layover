@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { createRequestServices, getRoutesView } from "@/server";
 import { needsRankFirst } from "@/ui/v11/live";
 import { buildLiveRoutes } from "@/ui/v11/live-routes";
-import { stillPricingNames } from "@/ui/v11/still-pricing";
+import { loadRunGaps, stillPricingNames } from "@/ui/v11/still-pricing";
 import { loadTripPage } from "@/ui/v11/trip-page";
 import { renderPage, urlsFor } from "@/ui/v11/page";
 
@@ -15,6 +15,6 @@ export async function GET(_request: Request, ctx: RouteContext<"/trips/[id]/rout
   // true for the coordinator, who never ranks and decides when the group moves on).
   if (needsRankFirst(view)) redirect(`/trips/${encodeURIComponent(id)}/rank`);
   const { store } = await createRequestServices();
-  const routes = buildLiveRoutes(await getRoutesView(store, { tripId: id }), live, await stillPricingNames(id));
+  const routes = buildLiveRoutes(await getRoutesView(store, { tripId: id }), live, await stillPricingNames(id), await loadRunGaps(id));
   return renderPage("routes", { urls: urlsFor(id), live: { trip: live, routes }, title: live.name, allFlags: true });
 }

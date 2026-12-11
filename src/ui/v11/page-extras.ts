@@ -1,12 +1,16 @@
 import { createServerDb } from "@/db/server";
 import { groupAlertsForBell, type BellEntry } from "@/server/price-alerts";
+import { describeRunGaps, parseRunGaps } from "@/server/pricing-gaps";
 import { countsAgainstLimit, refreshPanel, type RefreshPanel } from "@/server/pricing-refresh";
 import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
 
 export interface PageExtras {
   alerts: BellEntry[];
-  panel: RefreshPanel;
+  panel: RefreshPanel & {
+    /** What the last pricing run left unpriced and nothing has filled since, in plain words. Empty when all is priced. */
+    problems: string[];
+  };
 }
 
 /**
@@ -24,15 +28,27 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
     if (!userId) return null;
     const role = await trips.getRole(tripId, userId);
     if (!role) return null;
-    const [alerts, priced, manual] = await Promise.all([
+    const [alerts, priced, manual, run, destinations, costs] = await Promise.all([
       pricing.listMyNotifications(50),
       pricing.lastPricedByTrip([tripId]),
       pricing.latestRunWithReason(tripId, "manual_refresh"),
+      pricing.latestPricingRun(tripId),
+      trips.listDestinations(tripId),
+      pricing.listCityCosts(tripId),
       pricing.touchTripActivity(tripId).catch(() => undefined),
     ]);
+    const gaps = parseRunGaps(run);
+    const name = new Map(destinations.map((d) => [d.id, d.name.split(",")[0] ?? d.name]));
+    const has = (id: string, category: string) => costs.some((c) => c.destinationId === id && c.category === category);
+    const problems = gaps
+      ? describeRunGaps(gaps, (id) => name.get(id) ?? id, {
+          dailySpend: gaps.dailySpendMissing.filter((id) => !has(id, "daily_spend")),
+          lodging: gaps.lodgingMissing.filter((id) => !has(id, "lodging")),
+        })
+      : [];
     return {
       alerts: groupAlertsForBell(alerts.filter((a) => a.tripId === tripId)),
-      panel: refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }),
+      panel: { ...refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }), problems },
     };
   } catch {
     return null;

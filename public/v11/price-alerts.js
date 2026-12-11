@@ -22,30 +22,19 @@
   if (all) all.addEventListener('click', markRead);
 
   var P = g.LAYOVER_PRICING, meta = $('.trip-head__meta');
-  if (!P || !meta) return;
+  if (!P) return;
   var when = function (iso) {
     return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   };
-  var box = doc.createElement('span');
-  box.id = 'priced-at';
-  box.textContent = P.lastPricedAt ? 'Priced ' + when(P.lastPricedAt) : 'Not priced yet';
-  meta.appendChild(box);
 
-  if (P.canRefresh || P.availableAt) {
-    var btn = doc.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn btn--ghost btn--xs';
-    btn.id = 'refresh-prices';
-    btn.textContent = 'Refresh prices';
-    var note = doc.createElement('span');
-    note.id = 'refresh-note';
-    note.setAttribute('role', 'status');
+  /* The coordinator's Refresh prices: one wiring for the trip page and for the "could not price" notices on Routes and Lab. */
+  var base = '/api/v11/trips/' + encodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()) + '/refresh';
+  var json = function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); };
+  function wireRefresh(btn, note) {
     if (!P.canRefresh) {
       btn.disabled = true;
-      note.textContent = 'Again at ' + new Date(P.availableAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      if (P.availableAt) note.textContent = 'Again at ' + new Date(P.availableAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
     }
-    var base = '/api/v11/trips/' + encodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()) + '/refresh';
-    var json = function (r) { return r.json().then(function (j) { return { ok: r.ok, body: j }; }); };
     function fail(msg) { btn.disabled = false; note.textContent = msg; }
     /* The run starts after the 202, so a failed start only shows in the run's own status. */
     function watch(before, tries) {
@@ -73,6 +62,31 @@
         });
       }).catch(function () { fail('Could not refresh'); });
     });
+  }
+  Array.prototype.forEach.call(doc.querySelectorAll('[data-refresh-prices]'), function (btn) {
+    wireRefresh(btn, btn.parentNode.querySelector('[data-refresh-note]'));
+  });
+
+  if (!meta) return;
+  var box = doc.createElement('span');
+  box.id = 'priced-at';
+  box.textContent = P.lastPricedAt ? 'Priced ' + when(P.lastPricedAt) : 'Not priced yet';
+  meta.appendChild(box);
+  /* A run that left something unpriced says so, instead of a quiet "Priced". */
+  (P.problems || []).forEach(function (t) {
+    var pr = doc.createElement('span'); pr.className = 'price-problem'; pr.textContent = t; meta.appendChild(pr);
+  });
+
+  if (P.canRefresh || P.availableAt) {
+    var btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn--ghost btn--xs';
+    btn.id = 'refresh-prices';
+    btn.textContent = 'Refresh prices';
+    var note = doc.createElement('span');
+    note.id = 'refresh-note';
+    note.setAttribute('role', 'status');
+    wireRefresh(btn, note);
     meta.appendChild(btn);
     meta.appendChild(note);
   }

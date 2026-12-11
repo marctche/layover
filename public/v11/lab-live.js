@@ -30,7 +30,8 @@
   function unavailable() {
     var main = $('#main');
     main.innerHTML = '<section class="lab-head"><div class="lab-head__top"><a class="lab-back" href="' + g.LURL('routes', 'routes.html') + '">' + C.icon('arrowLeft') + '<span>Back to routes</span></a></div>' +
-      '<h1 id="lab-title">Private Hypothesis Lab</h1><p>' + esc(LAB.message || 'The Lab is not available yet.') + '</p></section>';
+      '<h1 id="lab-title">Private Hypothesis Lab</h1>' +
+      (LAB.explain ? C.emptyHTML(LAB.explain) : '<p>' + esc(LAB.message || 'The Lab is not available yet.') + '</p>') + '</section>';
     C.initChrome();
   }
 
