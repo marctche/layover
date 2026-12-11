@@ -776,6 +776,7 @@
   function openCityPage(id) {
     var c = T.city(id);
     Float.close(false);
+    if (T.isLive && window.LAYOVER_URLS && window.LAYOVER_URLS.cityBase) { location.href = window.LAYOVER_URLS.cityBase + encodeURIComponent(c.code); return; }
     if (T.isLive) {
       if (rankOpen()) { goRank(); return; }
       /* No Rank page past the rank stage: the city's own page (prices) is the place to go. */

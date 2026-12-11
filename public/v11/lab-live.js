@@ -162,7 +162,15 @@
     var root = $('#lab-ask');
     if (!root) {
       root = doc.createElement('section'); root.id = 'lab-ask'; root.className = 'ai-e'; root.setAttribute('aria-label', 'Suggested changes');
-      root.innerHTML = '<p class="ai-label">Try a change</p><div class="ai-c__eg ai-e__eg" id="ask-chips"></div><p class="ai-copy" id="ask-note" aria-live="polite"></p>';
+      root.innerHTML = '<p class="ai-label">Try a change</p>' +
+        (LAB.askText ? '<form id="ask-form" class="ask-form" style="display:flex;gap:8px;margin-bottom:10px"><input id="ask-text" type="text" maxlength="200" autocomplete="off" aria-label="Describe a change" placeholder="Drop Beijing, or add a night in Seoul" style="flex:1;height:36px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--card);color:var(--fg);font:inherit"><button class="btn btn--primary btn--sm" type="submit">Ask</button></form>' : '') +
+        '<div class="ai-c__eg ai-e__eg" id="ask-chips"></div><p class="ai-copy" id="ask-note" aria-live="polite"></p>';
+      var form = root.querySelector('#ask-form');
+      if (form) form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var t = root.querySelector('#ask-text').value.trim();
+        if (t && !busy) send(null, t);
+      });
       var side = $('.lab-side-col'); side.insertBefore(root, side.firstChild);
       root.addEventListener('click', function (e) {
         var b = e.target.closest('[data-ask]');
@@ -222,12 +230,12 @@
   }
 
   /* ---------- talking to the server ---------- */
-  function send(edits) {
+  function send(edits, text) {
     busy = true;
     $('#delta-card').setAttribute('aria-busy', 'true');
     fetch('/api/v11/trips/' + encodeURIComponent(T.live.tripId) + '/lab', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ routeId: base.id, routeN: LAB.routeN, stops: cur.stops.map(function (s) { return { cityId: s.destId, nights: s.nights }; }), edits: edits })
+      body: JSON.stringify({ routeId: base.id, routeN: LAB.routeN, stops: cur.stops.map(function (s) { return { cityId: s.destId, nights: s.nights }; }), edits: edits || undefined, text: text || undefined })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, json: j }; }); })
       .then(function (res) {
         busy = false; $('#delta-card').removeAttribute('aria-busy');
