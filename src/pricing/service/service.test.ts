@@ -571,6 +571,20 @@ describe("caps", () => {
     expect(progressOf(out).flights.notRun).toBeGreaterThan(0);
   });
 
+  it("records which cap stopped the run: the daily one outranks the per-trip one", async () => {
+    const trip = await priceTrip(harness({ caps: { perTrip: 3 } }).deps, request);
+    expect(progressOf(trip).capReached).toBe("trip");
+    const daily = await priceTrip(harness({ caps: { globalDaily: 10 }, store: { used: 10 } }).deps, request);
+    expect(progressOf(daily).capReached).toBe("daily");
+    const both = await priceTrip(harness({ caps: { perTrip: 0, globalDaily: 10 }, store: { used: 10 } }).deps, request);
+    expect(progressOf(both).capReached).toBe("daily");
+  });
+
+  it("records no cap when nothing was left unrun", async () => {
+    const out = await priceTrip(harness().deps, request);
+    expect(progressOf(out).capReached).toBeUndefined();
+  });
+
   it("counts Claude requests and hotel searches toward the cap", async () => {
     const baseline = harness();
     await priceTrip(baseline.deps, request);

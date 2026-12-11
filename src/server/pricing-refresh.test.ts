@@ -224,6 +224,15 @@ describe("latestRunStatus", () => {
     await expect(latestRunStatus(w.store(w.bob), w.tripId)).resolves.toEqual({ run: { id: "r9", status: "failed" } });
     await expect(latestRunStatus(w.store(w.eve), w.tripId)).rejects.toMatchObject({ code: "not_found" });
   });
+
+  it("says so when a search limit, not a provider failure, left a failed run with nothing", async () => {
+    const w = await world();
+    w.setLatest(runRow({ id: "r10", status: "failed", progress: { capReached: "daily", flights: { priced: 0, missing: 0, notRun: 17 } } }));
+    const out = await latestRunStatus(w.store(w.bob), w.tripId);
+    expect(out.run).toMatchObject({ id: "r10", status: "failed", limit: expect.stringMatching(/^Daily search limit reached/) });
+    w.setLatest(runRow({ id: "r11", status: "failed", progress: { capReached: "trip" } }));
+    expect((await latestRunStatus(w.store(w.bob), w.tripId)).run?.limit).toMatch(/^Search limit for this trip/);
+  });
 });
 
 describe("refreshPanel", () => {

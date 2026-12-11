@@ -92,9 +92,17 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
   /** Paid calls promised to parts that are running but have not made them yet. Reserving first keeps the caps exact when parts run side by side. */
   let reserved = 0;
   const remaining = () => Math.max(0, Math.min(deps.caps.perTrip - used - reserved, deps.caps.globalDaily - usedElsewhere - used - reserved));
+  /** Notes which cap is out. The daily one outranks the trip's own, since a refresh cannot help until it resets. */
+  const noteCap = () => {
+    if (deps.caps.globalDaily - usedElsewhere - used - reserved < 1) progress.capReached = "daily";
+    else progress.capReached ??= "trip";
+  };
   const budget: Budget = {
     reserve: () => {
-      if (remaining() < 1) return false;
+      if (remaining() < 1) {
+        noteCap();
+        return false;
+      }
       reserved++;
       return true;
     },
@@ -123,7 +131,7 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
   const readCache = readsProviderCache(req.reason);
 
   try {
-    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readCache);
+    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readCache, noteCap);
     await save();
     const stays = await deps.mostWantedStays(req.tripId).catch(() => null);
     // Each city's lodging and daily spend are independent of every other part, so they run side by side.
@@ -171,6 +179,7 @@ async function priceFlights(
   spend: (n: number) => void,
   now: () => Date,
   readCache: boolean,
+  noteCap: () => void,
 ): Promise<void> {
   const flightMissing = (id: string, reason: string, detail: string) => {
     progress.flights.missing++;
@@ -193,6 +202,7 @@ async function priceFlights(
     await deps.store.insertLiveQuotes(trip.tripId, result.usable.map((p) => toLiveQuote(p, trip.planner.home.id, trip.currency)));
     progress.flights.priced = result.usable.length;
     progress.flights.notRun = result.notRun.length;
+    if (result.notRun.length > 0) noteCap();
     progress.notRun.push(...result.notRun.map((n) => ({ id: n.id, kind: n.kind, reason: n.reason })));
     for (const m of [...result.missing, ...result.held.map((h) => ({ id: h.id, kind: h.kind, reason: "held" as const, detail: h.flags.map((f) => f.code).join(", ") }))]) {
       flightMissing(m.id, m.reason, m.detail);

@@ -43,7 +43,7 @@
         fetch(base, { credentials: 'same-origin' }).then(json).then(function (res) {
           var run = res.ok && res.body.run;
           if (run && run.id !== before) {
-            if (run.status === 'failed') return fail('Refresh failed. Try again.');
+            if (run.status === 'failed') return fail(run.limit || 'Refresh failed. Try again.');
             if (run.status === 'succeeded' || run.status === 'partial') { note.textContent = 'Prices updated. Reload to see them.'; return; }
           }
           watch(before, tries + 1);
