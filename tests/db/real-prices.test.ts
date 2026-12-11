@@ -103,6 +103,14 @@ describe("city_costs", () => {
     expect(await count("city_costs")).toBe(0);
   });
 
+  it("lets nobody delete a machine-priced shared row through a browser session, the coordinator included", async () => {
+    await asAdmin(c);
+    await c.query("set local role service_role");
+    const live = (await c.query(INSERT_COST, cost(null, "live"))).rows[0].id as string;
+    await asUser(c, s.coordinator);
+    expect((await c.query("delete from public.city_costs where id = $1", [live])).rowCount).toBe(0);
+  });
+
   it("refuses updates by signed-in users", async () => {
     await asUser(c, s.bob);
     await c.query(INSERT_COST, cost(s.bob));
@@ -164,6 +172,14 @@ describe("manual quotes by members", () => {
     expect((await c.query("delete from public.quotes where id = $1", [a])).rowCount).toBe(0);
     await asUser(c, s.coordinator);
     expect((await c.query("delete from public.quotes where id = $1", [a])).rowCount).toBe(1);
+  });
+
+  it("lets nobody delete a live quote through a browser session, the coordinator included", async () => {
+    await asAdmin(c);
+    await c.query("set local role service_role");
+    const live = (await c.query(INSERT_QUOTE, [s.tripId, tokyo, seoul, "live", "shared", null])).rows[0].id as string;
+    await asUser(c, s.coordinator);
+    expect((await c.query("delete from public.quotes where id = $1", [live])).rowCount).toBe(0);
   });
 
   it("refuses a machine-written quote scoped mine", async () => {

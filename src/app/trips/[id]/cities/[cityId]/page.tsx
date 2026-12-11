@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { requireReadyUser } from "@/app/_lib/request";
-import { getCityDetailView, getTripWorkspaceView, initialsOf, listMyTrips, ServiceError, type CityDetailView, type TripWorkspaceView } from "@/server";
+import { getCityDetailView, getCityPrices, getTripWorkspaceView, initialsOf, listMyTrips, ServiceError, type CityDetailView, type ManualPriceEntry, type TripWorkspaceView } from "@/server";
 import { CityScreen } from "./city-screen";
 
 export const metadata = { title: "City | Layover" };
@@ -19,12 +19,17 @@ async function City({ params }: { params: PageProps<"/trips/[id]/cities/[cityId]
   const { store, displayName } = await requireReadyUser(`/trips/${encodeURIComponent(id)}/cities/${encodeURIComponent(cityId)}`);
   let detail: CityDetailView;
   let workspace: TripWorkspaceView;
+  let prices: ManualPriceEntry[];
   try {
-    [detail, workspace] = await Promise.all([getCityDetailView(store, { tripId: id, destinationId: cityId }), getTripWorkspaceView(store, { tripId: id })]);
+    [detail, workspace, prices] = await Promise.all([
+      getCityDetailView(store, { tripId: id, destinationId: cityId }),
+      getTripWorkspaceView(store, { tripId: id }),
+      getCityPrices(store, { tripId: id, destinationId: cityId }),
+    ]);
   } catch (error) {
     if (error instanceof ServiceError && (error.code === "not_found" || error.code === "invalid_input")) notFound();
     throw error;
   }
   const trips = await listMyTrips(store);
-  return <CityScreen detail={detail} workspace={workspace} trips={trips.map((t) => ({ id: t.id, name: t.name }))} initials={initialsOf(displayName)} />;
+  return <CityScreen detail={detail} workspace={workspace} prices={prices} trips={trips.map((t) => ({ id: t.id, name: t.name }))} initials={initialsOf(displayName)} />;
 }
