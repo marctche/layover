@@ -6,7 +6,7 @@ import path from "node:path";
 // injects the live data seam (window.LAYOVER_LIVE) and the URL map (window.LAYOVER_URLS) before
 // the first script. Nothing else in the markup is changed.
 
-export type PageName = "home" | "setup" | "trip" | "routes" | "rank" | "lab";
+export type PageName = "home" | "setup" | "trip" | "routes" | "rank" | "lab" | "pricing";
 
 export interface PageUrls {
   home: string;
@@ -14,6 +14,7 @@ export interface PageUrls {
   trip: string;
   cities: string;
   rank: string;
+  pricing: string;
   routes: string;
   /** Ends in "route=" so the page script can append a route number. */
   lab: string;
@@ -27,6 +28,7 @@ export function urlsFor(tripId?: string): PageUrls {
     trip,
     cities: `${trip}#cities`,
     rank: `${trip}/rank`,
+    pricing: `${trip}/pricing`,
     routes: `${trip}/routes`,
     lab: `${trip}/lab?route=`,
   };
