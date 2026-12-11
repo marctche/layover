@@ -684,7 +684,7 @@
       .then(function (j) {
         created = j;
         $('#link-input').value = j.inviteLink;
-        $('#see-trip').setAttribute('href', '/trips/' + encodeURIComponent(j.tripId));
+        $('#see-trip').setAttribute('href', '/trips/' + encodeURIComponent(j.tripId) + '/pricing');
         var back = $('[data-stage="invite"] [data-go="2"]'); if (back) back.hidden = true;
         try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
         go(3);

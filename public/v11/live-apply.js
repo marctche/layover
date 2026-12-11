@@ -29,6 +29,13 @@
       var code = doc.createElement('span'); code.className = 'code'; code.textContent = T.origin.code; o.appendChild(code); meta.appendChild(o);
     }
   }
+  /* prices still on their way for some cities */
+  var still = (g.LAYOVER_LIVE.pricing && g.LAYOVER_LIVE.pricing.stillPricing) || [];
+  if (still.length && meta) {
+    var sp = doc.createElement('span'); sp.id = 'still-pricing';
+    sp.textContent = 'Still pricing: ' + still.join(', ');
+    meta.appendChild(sp);
+  }
   var map = $('#map');
   if (map) map.setAttribute('data-label', 'Map of the trip cities. Everyone flies from ' + (T.origin ? T.origin.city : 'their home airport') + '.');
 

@@ -1,7 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { requestOrigin } from "@/app/_lib/request";
 import { createInvite, createRequestServices, createTripSetup } from "@/server";
+import { startTripPricing } from "@/server/pricing-progress";
+import { runTripPricing } from "@/server/pricing-run";
 import { resolveCatalogId } from "@/ui/v11/catalog";
 import { failure, readJson } from "../respond";
 
@@ -54,6 +56,9 @@ export async function POST(request: Request) {
       countries,
     });
     const { token } = await createInvite(store, { tripId });
+    // The first pricing run starts after the response is sent. It never affects trip creation.
+    const userId = (await store.currentUserId()) ?? null;
+    if (userId) after(() => startTripPricing({ tripId, userId }, { price: (i) => runTripPricing(i), log: (m) => console.error(m) }));
     return NextResponse.json({ tripId, inviteLink: `${await requestOrigin()}/join/${token}` });
   } catch (error) {
     return failure(error, fallback);
