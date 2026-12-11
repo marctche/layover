@@ -10,7 +10,7 @@
 //     global daily cap; a cached answer is free.
 import { planSearches } from "@/domain/planner/plan";
 import { money } from "@/domain/money/money";
-import type { NewLiveQuote, NewPricedCityCost } from "@/server/pricing-store";
+import type { NewLiveQuote, NewPricedCityCost, RunReason } from "@/server/pricing-store";
 import { buildHotelParams, priceCityHotels } from "../hotels/hotels";
 import { runPlan } from "../run";
 import type { Priced } from "../serpapi";
@@ -47,7 +47,7 @@ function toLiveQuote(p: Priced, homeId: string, currency: string): NewLiveQuote 
 /** Keeps a provider error body (never served as a cache hit). Diagnostics only: a failed write is ignored. */
 async function recordProviderFailure(deps: PricingDeps, params: SearchParams, entry: { text: string; fetchedAt: string }): Promise<void> {
   try {
-    const { api_key: _key, ...safe } = params;
+    const safe = Object.fromEntries(Object.entries(params).filter(([k]) => k !== "api_key"));
     const fetchedAt = new Date(entry.fetchedAt);
     await deps.store.putProviderFailure({ cacheKey: cacheKey(params), params: safe, response: entry.text, fetchedAt, expiresAt: new Date(fetchedAt.getTime() + PROVIDER_FAILURE_MS) });
   } catch {
@@ -62,6 +62,9 @@ const hasErrorBody = (text: string): boolean => {
     return false;
   }
 };
+
+/** A refresh asks the providers again; only a trip's first run may reuse the 24 h cache. */
+const readsProviderCache = (reason: RunReason) => reason === "trip_created";
 
 export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise<PricingOutcome> {
   const now = deps.now ?? (() => new Date());
@@ -86,12 +89,12 @@ export async function priceTrip(deps: PricingDeps, req: PricingRequest): Promise
     store.updatePricingRun(run.id, { searchesUsed: used, progress: structuredClone(progress), ...extra });
 
   try {
-    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now);
+    await priceFlights(deps, trip, progress, remaining, (n) => (used += n), now, readsProviderCache(req.reason));
     await save();
     const stays = await deps.mostWantedStays(req.tripId).catch(() => null);
     for (const city of trip.planner.cities) {
       const state = progress.cities[city.id] as CityProgress;
-      state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, remaining, () => (used += 1), now);
+      state.lodging = await priceLodging(deps, trip, city.id, stays?.[city.id] ?? null, state, remaining, () => (used += 1), now, readsProviderCache(req.reason));
       await save();
       state.dailySpend = await priceDailySpend(deps, trip, city.id, state, remaining, () => (used += 1), now);
       await save();
@@ -117,6 +120,7 @@ async function priceFlights(
   remaining: () => number,
   spend: (n: number) => void,
   now: () => Date,
+  readCache: boolean,
 ): Promise<void> {
   const flightMissing = (id: string, reason: string, detail: string) => {
     progress.flights.missing++;
@@ -128,7 +132,7 @@ async function priceFlights(
     return;
   }
   const cache: SearchCache = {
-    get: async (params) => deps.store.getProviderResponse(cacheKey(params), now()),
+    get: async (params) => (readCache ? deps.store.getProviderResponse(cacheKey(params), now()) : null),
     put: async (params, entry) => {
       await deps.store.putProviderResponse(cacheKey(params), entry.text, new Date(entry.fetchedAt), new Date(Date.parse(entry.fetchedAt) + PROVIDER_CACHE_MS));
     },
@@ -157,6 +161,7 @@ async function priceLodging(
   remaining: () => number,
   spend: () => void,
   now: () => Date,
+  readCache: boolean,
 ): Promise<PartState> {
   if (!stay) {
     state.notes.push("no route gave stay dates for this city");
@@ -167,7 +172,7 @@ async function priceLodging(
   const query = { cityId, query: `Hotels in ${place.label}`, checkIn: stay.checkIn, checkOut: stay.checkOut, currency: trip.currency };
   const params: SearchParams = buildHotelParams(query);
   const key = cacheKey(params);
-  const hit = await deps.store.getProviderResponse(key, now());
+  const hit = readCache ? await deps.store.getProviderResponse(key, now()) : null;
   if (!hit && remaining() < 1) {
     state.notes.push("search cap reached before this city's hotels");
     return "not_run";

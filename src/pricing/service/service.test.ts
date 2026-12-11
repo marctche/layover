@@ -257,6 +257,42 @@ describe("provider error bodies", () => {
   });
 });
 
+describe("provider cache by run reason", () => {
+  const second = async (reason: "trip_created" | "manual_refresh" | "scheduled") => {
+    const mem = memoryStore();
+    await priceTrip(harness({ mem }).deps, request);
+    const before = [...mem.provider.values()].map((v) => v.fetchedAt);
+    expect(before.length).toBeGreaterThan(0);
+    const later = harness({ mem });
+    const laterTime = new Date(NOW.getTime() + 3600 * 1000);
+    later.deps.now = () => laterTime;
+    const real = later.deps.search;
+    later.deps.search = async (params) => ({ ...(await real(params)), fetchedAt: laterTime.toISOString() });
+    await priceTrip(later.deps, { ...request, reason });
+    return { later, mem };
+  };
+
+  it("trip_created reads the 24 h cache and makes no flight or hotel call", async () => {
+    const { later } = await second("trip_created");
+    expect(later.calls).toHaveLength(0);
+  });
+
+  for (const reason of ["manual_refresh", "scheduled"] as const) {
+    it(`${reason} fetches flights and hotels fresh and writes the fresh answers to the cache`, async () => {
+      const { later, mem } = await second(reason);
+      expect(later.calls.some((c) => c.engine === "google_flights")).toBe(true);
+      expect(later.calls.filter((c) => c.engine === "google_hotels")).toHaveLength(CITIES.length);
+      // Fresh results replaced the old cache rows.
+      expect([...mem.provider.values()].some((v) => v.fetchedAt !== NOW.toISOString())).toBe(true);
+    });
+  }
+
+  it("a refresh still uses the shared daily-spend cache", async () => {
+    const { later } = await second("manual_refresh");
+    expect(later.spend.asked).toHaveLength(0);
+  });
+});
+
 describe("timeouts", () => {
   it("marks a timed-out hotels call missing with a clear note, does not retry it, and counts it as spent", async () => {
     const h = harness();
