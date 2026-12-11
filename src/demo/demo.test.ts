@@ -31,7 +31,7 @@ describe("demo fixture", () => {
     expect(a.availability.routes[0]!.stops.map((x) => x.nights)).not.toEqual(b.availability.routes[0]!.stops.map((x) => x.nights));
     for (const r of a.availability.routes) {
       const hk = r.stops.find((x) => x.cityId === "hong-kong")!;
-      expect(hk.checkIn <= "2027-04-17" && "2027-04-17" < hk.checkOut).toBe(true);
+      expect(hk.checkIn <= "2027-04-23" && "2027-04-23" < hk.checkOut).toBe(true);
       expect(r.cost.total).toBe(r.cost.international + r.cost.intercity + r.cost.lodging + r.cost.daily);
     }
   });

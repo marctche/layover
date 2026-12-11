@@ -31,7 +31,7 @@ function seam(state: DemoState, payload: DemoPayload): string {
   for (const c of CITIES) {
     let g = countries.find((x) => x.code === c.cc);
     if (!g) countries.push((g = { code: c.cc, name: c.country, cities: [] }));
-    g.cities.push({ name: c.name, mustVisit: c.pinned && c.id !== "hong-kong", events: c.id === "hong-kong" ? [{ label: "Wedding dinner", date: "2027-04-17" }] : [] });
+    g.cities.push({ name: c.name, mustVisit: c.pinned && c.id !== "hong-kong", events: c.id === "hong-kong" ? [{ label: "Wedding dinner", date: "2027-04-23" }] : [] });
   }
   const invite = viewer.coordinator
     ? { title: DEMO_TRIP_NAME, inviter: viewer.name, startISO: DEMO_START, endISO: DEMO_END, nights: payload.trip.nights, countries, members: MEMBERS.map((m) => ({ name: m.name, initials: m.name.charAt(0) })), airport: HOME_CODE, currency: DEMO_CURRENCY }

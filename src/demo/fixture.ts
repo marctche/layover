@@ -26,7 +26,7 @@ export const MEMBERS: DemoMember[] = [
   { id: "jordan", name: "Jordan", coordinator: true, hue: 25, ceiling: 7500 },
   { id: "alex", name: "Alex", coordinator: false, hue: 250, ceiling: 7000 },
   { id: "casey", name: "Casey", coordinator: false, hue: 80, ceiling: 6800 },
-  { id: "sam", name: "Sam", coordinator: false, hue: 165, ceiling: 6050 },
+  { id: "sam", name: "Sam", coordinator: false, hue: 165, ceiling: 6000 },
 ];
 
 export const PRESENTER: MemberId = "sam";
@@ -61,7 +61,7 @@ export const CITIES: DemoCity[] = [
   { code: "HKG", id: "hong-kong", name: "Hong Kong", cc: "HK", country: "Hong Kong", lng: 114.17, lat: 22.32, minNights: 2, maxNights: 5, pinned: true, lodging: [35, 90, 200], daily: [40, 80, 150], blurb: "Harbour, hills and the wedding dinner that fixes the dates.", hues: [340, 310] },
 ];
 
-export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-17", endDate: "2027-04-17", label: "Wedding dinner" };
+export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-23", endDate: "2027-04-23", label: "Wedding dinner" };
 
 export const cityByCode = (code: string): DemoCity | undefined => CITIES.find((c) => c.code === code);
 export const cityById = (id: string): DemoCity | undefined => CITIES.find((c) => c.id === id);
@@ -75,7 +75,7 @@ const HOME_FLIGHTS: Record<string, [number, number]> = {
   beijing: [810, 1350],
   chongqing: [1020, 1600],
   shenzhen: [1010, 1560],
-  "hong-kong": [960, 1540],
+  "hong-kong": [880, 1540],
 };
 
 /** Between cities, symmetric: minutes, dollars, mode. */
