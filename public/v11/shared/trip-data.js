@@ -121,6 +121,15 @@
     ALL = TRIP.people.filter(function (p) { return !p.coordinator; }).map(function (p) { return p.id; });
     TRIP.live = L;
     if (L.toRank) TRIP.toRate = function () { return L.toRank.slice(); };
+    /* Pinned cities (must-visit, fixed event) are never ranked, so they are not part of "answers in". */
+    if (typeof L.rankableCount === 'number') {
+      TRIP.totals = function () {
+        var done = 0;
+        TRIP.order.forEach(function (id) { done += TRIP.rated(TRIP.cities[id]).length; });
+        var all = L.rankableCount * ALL.length;
+        return { done: Math.min(done, all), all: all };
+      };
+    }
   } else if (LIVE.tripName) {
     /* Pages that still run on demo data (rank, routes, lab) keep the real trip name in the header. */
     TRIP.name = LIVE.tripName;

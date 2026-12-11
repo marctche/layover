@@ -100,7 +100,7 @@
   function personTip(p) {
     var r = role(p), n = T.progress(p.id);
     if (T.isLive && p.coordinator) return p.name + ', coordinator, does not rank';
-    return p.name + (r ? ', ' + r.toLowerCase() : '') + ', ranked ' + n + ' of ' + T.order.length;
+    return p.name + (r ? ', ' + r.toLowerCase() : '') + ', ranked ' + n + ' of ' + (T.isLive ? T.live.rankableCount : T.order.length);
   }
   function badge(c) {
     if (c.state === 'must') return '<span class="badge badge--outline">' + icon('star') + 'Must-visit</span>';
@@ -533,7 +533,7 @@
       return '<li class="crew__row">' + avatar(p.id) +
         '<div class="crew__who"><p class="crew__name">' + esc(p.name) + bdg + '</p>' +
         '<p class="crew__meta">Flies out of <span class="code">' + esc(p.home) + '</span></p></div>' +
-        (T.isLive && p.coordinator ? '' : '<div class="crew__right"><b>' + T.progress(p.id) + '</b>/' + T.order.length + ' ' + (T.isLive ? 'ranked' : 'rated') + '</div>') + '</li>';
+        (T.isLive && p.coordinator ? '' : '<div class="crew__right"><b>' + T.progress(p.id) + '</b>/' + (T.isLive ? T.live.rankableCount : T.order.length) + ' ' + (T.isLive ? 'ranked' : 'rated') + '</div>') + '</li>';
     }).join('');
   }
 

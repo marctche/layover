@@ -398,9 +398,9 @@
         return '<li class="pinned__item"><div class="pinned__info"><span class="pinned__name">' + C.esc(v.name) + '</span></div>' +
           '<span class="badge ' + (v.ranked ? 'badge--secondary' : 'badge--outline') + '">' + (v.ranked ? 'Ranked' : 'Waiting') + '</span></li>';
       }).join('') + '</ul>';
-      var st = $('#rank-status'); if (st) st.hidden = true;
-      if (save) save.hidden = true;
-      if (reset) reset.hidden = true;
+      var st = $('#rank-status'); if (st) { st.hidden = true; st.style.display = 'none'; }
+      if (save) { save.hidden = true; save.style.display = 'none'; }
+      if (reset) { reset.hidden = true; reset.style.display = 'none'; }
     } else {
       if (copy) copy.textContent = LR.stage === 'compare_routes' ? 'Voting is closed. ' + T.coordinatorName() + ' can turn it back on.'
         : wait.length ? 'Put the cities you want most at the top. Waiting on ' + wait.join(', ') + '.'
