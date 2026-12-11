@@ -43,6 +43,7 @@ function quote(over: Partial<QuoteRow>): QuoteRow {
     currency: "USD",
     adults: 1,
     source: "live",
+    scope: "shared",
     provider: "serpapi",
     fetchedAt: "2026-11-28T00:00:00Z",
     expiresAt: null,
