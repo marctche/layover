@@ -19,6 +19,7 @@ const BADGE: Record<AlternativeLabel, string> = {
   cheapest: "Cheapest",
   least_travel: "Least travel",
   pareto_alternative: "Another option",
+  runner_up: "Runner up",
 };
 
 export interface LivePart {
@@ -71,6 +72,8 @@ export interface LiveRoute {
   budget: { over: boolean; text: string } | null;
   topCities: string | null;
   summary: string[];
+  /** Runner up only: cost and travel time against Route 1, computed from the two routes. */
+  tradeoff: string | null;
 }
 
 /** Where a pricing run stands, for the pages that must not ask to refresh while one is going. */
@@ -93,6 +96,8 @@ export interface LiveRoutes {
   details: string[];
   /** Cities with no saved price. */
   gaps: { name: string; text: string }[];
+  /** Set when only one route is shown: why there is no second. */
+  onlyOne: string | null;
   /** What the last pricing run could not price, in plain words (daily spend, lodging, flight count). */
   notes: string[];
   /** The flights that came back empty, one line each. */
@@ -173,11 +178,22 @@ export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
       : null,
     topCities: r.loveIt ? `${r.loveIt.covered} of ${r.loveIt.total}` : null,
     summary: r.summary,
+    tradeoff: null,
   };
 }
 
+/** "Compared with Route 1: $320 more per person, 2 h less in transit." Null when the two match. */
+export function tradeoffText(route: LiveRoute, top: LiveRoute, currency: string): string | null {
+  const dCost = route.priceMinor - top.priceMinor;
+  const dTime = route.travelMinutes - top.travelMinutes;
+  const parts: string[] = [];
+  if (dCost !== 0) parts.push(`${formatWhole(money(Math.abs(dCost), currency))} ${dCost > 0 ? "more" : "less"} per person`);
+  if (dTime !== 0) parts.push(`${formatDuration(Math.abs(dTime))} ${dTime > 0 ? "more" : "less"} in transit`);
+  return parts.length ? `Compared with Route ${top.n}: ${parts.join(", ")}.` : null;
+}
+
 function empty(state: RoutesAvailability["state"], over: Partial<LiveRoutes> = {}): LiveRoutes {
-  return { state, running: false, progress: [], flightsPending: false, message: null, details: [], gaps: [], notes: [], flightLines: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
+  return { state, running: false, progress: [], flightsPending: false, message: null, details: [], gaps: [], notes: [], flightLines: [], stillPricing: [], onlyOne: null, routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
 }
 
 const CATEGORY_TEXT = { lodging: "lodging", daily_spend: "daily spend" } as const;
@@ -226,10 +242,23 @@ function buildRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[
     }
     case "none":
       return empty("none", { ...base, message: a.message, details: a.dropOptions.map((d) => `Without ${d.name}: ${d.feasibleCount} ${d.feasibleCount === 1 ? "route fits" : "routes fit"}`) });
-    case "ready":
+    case "ready": {
+      const routes = a.routes.map((r, i) => liveRoute(r, i + 1, live));
+      const top = routes[0];
+      for (const r of routes) {
+        if (top && r !== top && a.routes[r.n - 1]?.labels.includes("runner_up")) r.tradeoff = tradeoffText(r, top, a.currency);
+      }
+      const gapCities = [...new Set((run?.flightGaps ?? []).flatMap((g) => [g.fromId, g.toId]).filter((id): id is string => id !== null).map(nameOf))];
+      const onlyOne =
+        routes.length === 1
+          ? gapCities.length > 0
+            ? `Only one route priced. Flights for ${gapCities.join(", ")} did not come back.`
+            : "Only one route fits your dates and cities."
+          : null;
       return empty("ready", {
         ...base,
-        routes: a.routes.map((r, i) => liveRoute(r, i + 1, live)),
+        onlyOne,
+        routes,
         hasBudget: a.hasBudget,
         currency: a.currency,
         lodgingIncluded: a.lodgingIncluded,
@@ -237,6 +266,7 @@ function buildRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[
         notes: runNotes({ dailySpend: [], lodging: [] }),
         flightLines,
       });
+    }
   }
 }
 
