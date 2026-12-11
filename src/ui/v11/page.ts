@@ -99,12 +99,18 @@ export function inviteMarkup(card: InviteCard | null): { data: string; script: s
   return card ? { data: `window.LAYOVER_INVITE=${scriptJson(card)};`, script: `<script src="/v11/invite-nav.js"></script>\n` } : { data: "", script: "" };
 }
 
+/** Sets the page title. The title is user data (a trip name), so it goes in through a replacer function: a string would expand `$'` and `$&`. */
+export function withTitle(html: string, title: string): string {
+  const text = `<title>${title.replace(/[<>&]/g, "")}, Layover</title>`;
+  return html.replace(/<title>[\s\S]*?<\/title>/, () => text);
+}
+
 export async function renderPage(name: PageName, opts: RenderOptions): Promise<Response> {
   let html = await template(name);
   if (name === "lab" && typeof opts.live === "object" && opts.live !== null && "lab" in opts.live) html = swapInLiveLab(html);
   if (opts.allFlags) html = html.replace('src="vendor/flags-lite.js"', 'src="../pr-b-v2/flags-data.js"');
   html = rewriteLinks(rewriteAssets(html), opts.urls);
-  if (opts.title) html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${opts.title.replace(/[<>&]/g, "")}, Layover</title>`);
+  if (opts.title) html = withTitle(html, opts.title);
   // Trip pages also carry the viewer's price alerts (the bell) and the refresh panel.
   const tripId = /^\/trips\/([^/#?]+)$/.exec(opts.urls.trip)?.[1];
   const extras = tripId && name !== "pricing" && name !== "setup" ? await loadPageExtras(decodeURIComponent(tripId)) : null;
@@ -112,7 +118,7 @@ export async function renderPage(name: PageName, opts: RenderOptions): Promise<R
   const invite = inviteMarkup(extras?.invite ?? null);
   const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};${more}${invite.data}</script>\n`;
   const at = html.search(/<script src=/);
-  html = at < 0 ? html.replace("</body>", `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);
+  html = at < 0 ? html.replace("</body>", () => `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);
   // The bell and the refresh panel load last, after the page's own scripts have wired their parts.
   if (extras) html = html.replace("</body>", `<script src="/v11/price-alerts.js"></script>\n${invite.script}</body>`);
   return new Response(html, {
