@@ -2,6 +2,7 @@ import { createServerDb } from "@/db/server";
 import { groupAlertsForBell, type BellEntry } from "@/server/price-alerts";
 import { describeRunGaps, parseRunGaps } from "@/server/pricing-gaps";
 import { countsAgainstLimit, refreshPanel, type RefreshPanel } from "@/server/pricing-refresh";
+import { PRICING_STALE_MS } from "@/server/pricing-progress";
 import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
 import { getTripWorkspaceView } from "@/server";
@@ -42,6 +43,7 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
       pricing.touchTripActivity(tripId).catch(() => undefined),
     ]);
     const gaps = parseRunGaps(run);
+    const running = run !== null && (run.status === "queued" || run.status === "running") && now.getTime() - Date.parse(run.createdAt) < PRICING_STALE_MS;
     const name = new Map(destinations.map((d) => [d.id, d.name.split(",")[0] ?? d.name]));
     const has = (id: string, category: string) => costs.some((c) => c.destinationId === id && c.category === category);
     const problems = gaps
@@ -54,7 +56,7 @@ export async function loadPageExtras(tripId: string, now: Date = new Date()): Pr
     return {
       invite,
       alerts: groupAlertsForBell(alerts.filter((a) => a.tripId === tripId)),
-      panel: { ...refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now }), problems },
+      panel: { ...refreshPanel({ isCoordinator: role === "coordinator", lastPricedAt: priced.get(tripId) ?? null, lastManualAt: manual && countsAgainstLimit(manual) ? manual.createdAt : null, now, running }), problems },
     };
   } catch {
     return null;

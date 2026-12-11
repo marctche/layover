@@ -21,6 +21,8 @@ export interface PricingProgressView {
   cities: { id: string; name: string; state: CityPricingState }[];
   /** Destination ids whose prices are still on their way (empty once the run is over). */
   stillPricing: string[];
+  /** Flights are the long part of a run and are not tied to one city: pending until the flights run has reported. */
+  flights: "pending" | "done";
   proceed: boolean;
   reason: "done" | "timeout" | null;
 }
@@ -62,11 +64,14 @@ export async function getPricingProgress(store: ProgressStore, raw: { tripId: st
     return { id: d.id, name: bare(d.name), state };
   });
 
+  const flightCounts = ((run?.progress ?? {}) as { flights?: { priced?: number; missing?: number; notRun?: number } }).flights;
+  const flightsReported = (flightCounts?.priced ?? 0) + (flightCounts?.missing ?? 0) + (flightCounts?.notRun ?? 0) > 0;
   const decision = decideProceed({ status: run?.status ?? null, createdAt: run?.createdAt ?? null, now: raw.now });
   return {
     state: !run ? "waiting" : finished ? "done" : "running",
     cities,
     stillPricing: cities.filter((c) => c.state === "pending").map((c) => c.id),
+    flights: finished || flightsReported ? "done" : "pending",
     ...decision,
   };
 }

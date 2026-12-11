@@ -95,9 +95,9 @@ async function world(opts: { rank?: boolean; prices?: boolean } = {}) {
       quotes.push(quote({ fromDestinationId: b, toDestinationId: a, durationMinutes: minutes, amountMinor: minor }));
     }
   }
-  // Stored live city costs, as the pricing service writes them (mid tier feeds the engine).
+  // Stored live city costs, as the pricing service writes them (mid tier feeds the engine). Lodging is a room rate: three members take two rooms, so each pays two thirds (60 / 90 / 140 per person).
   for (const id of [tokyo, osaka, seoul]) {
-    for (const [category, low, mid, high] of [["lodging", 6_000, 9_000, 14_000], ["daily_spend", 4_000, 6_000, 9_000]] as const) {
+    for (const [category, low, mid, high] of [["lodging", 9_000, 13_500, 21_000], ["daily_spend", 4_000, 6_000, 9_000]] as const) {
       db.data(tripId).cityCosts.push({
         id: randomUUID(), destinationId: id, category, lowMinor: low, midMinor: mid, highMinor: high, currency: "USD",
         source: category === "lodging" ? "live" : "estimate", provider: category === "lodging" ? "serpapi_google_hotels" : "claude_web_search",
@@ -471,6 +471,23 @@ describe("v11 Routes and Lab payloads", () => {
     // Everyone else gets no fit at all, not a fit against someone else's number.
     const other = buildLiveRoutes(await getRoutesView(w.C, { tripId: w.tripId }, NOW), live, []);
     expect(other.routes[0]!.budget?.text ?? "").not.toContain("1,000");
+  });
+
+  it("says it is pricing, with progress and no gaps, while a run goes, and keeps routes it already has", async () => {
+    const w = await world();
+    const live = buildLiveTrip(await getTripWorkspaceView(w.A, { tripId: w.tripId }), [], "A").live;
+    const pricing = { running: true, cities: [{ name: "Tokyo", state: "priced" as const }, { name: "Osaka", state: "pending" as const }], flights: "pending" as const };
+    const ready = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, [], null, pricing);
+    expect(ready.state).toBe("ready");
+    expect(ready.routes.length).toBeGreaterThan(0);
+    expect(ready).toMatchObject({ running: true, flightsPending: true });
+    w.db.data(w.tripId).cityCosts = w.db.data(w.tripId).cityCosts.filter((c) => !(c.destinationId === w.osaka && c.category === "lodging"));
+    const missing = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, ["Osaka"], null, pricing);
+    expect(missing).toMatchObject({ state: "missing_prices", running: true, message: "Pricing your trip", gaps: [], notes: [], flightLines: [], routes: [] });
+    expect(missing.progress).toEqual(pricing.cities);
+    const idle = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, [], null, { ...pricing, running: false });
+    expect(idle.running).toBe(false);
+    expect(idle.message).not.toBe("Pricing your trip");
   });
 
   it("explains a missing price, a missing flight price and a run still going instead of showing zero", async () => {

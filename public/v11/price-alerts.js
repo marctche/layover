@@ -77,7 +77,24 @@
     var pr = doc.createElement('span'); pr.className = 'price-problem'; pr.textContent = t; meta.appendChild(pr);
   });
 
-  if (P.canRefresh || P.availableAt) {
+  /* A run is going: say so, never offer a refresh, and reload into the new prices when it ends. */
+  if (P.running) {
+    var going = doc.createElement('span');
+    going.id = 'pricing-running';
+    going.setAttribute('role', 'status');
+    going.textContent = 'Pricing your trip';
+    meta.appendChild(going);
+    var tid = decodeURIComponent(g.LAYOVER_URLS.trip.split('/').pop()), busy = false;
+    setInterval(function () {
+      if (busy) return;
+      busy = true;
+      fetch('/api/v11/trips/' + encodeURIComponent(tid) + '/pricing-progress', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+        .then(function (r) { if (!r.ok) throw new Error('poll'); return r.json(); })
+        .then(function (view) { if (view.state === 'done') g.location.reload(); })
+        .catch(function () { /* keep trying */ })
+        .then(function () { busy = false; });
+    }, 2000);
+  } else if (P.canRefresh || P.availableAt) {
     var btn = doc.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn--ghost btn--xs';

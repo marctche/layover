@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { createRequestServices, getLabView, getRoutesView } from "@/server";
 import { buildLiveLab, buildLiveRoutes } from "@/ui/v11/live-routes";
-import { loadRunGaps, stillPricingNames } from "@/ui/v11/still-pricing";
+import { loadPricingNow, loadRunGaps, stillPricingNames } from "@/ui/v11/still-pricing";
 import { loadTripPage } from "@/ui/v11/trip-page";
 import { renderPage, urlsFor } from "@/ui/v11/page";
 
@@ -20,7 +20,7 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/trips/[id]/l
   const picked = ready[n - 1];
   const still = await stillPricingNames(id);
   // When there are no routes to try changes on, the Lab says the same thing the Routes page does.
-  const explain = buildLiveRoutes(routes, live, still, await loadRunGaps(id));
+  const explain = buildLiveRoutes(routes, live, still, await loadRunGaps(id), await loadPricingNow(id));
   const lab = picked
     ? buildLiveLab(await getLabView(store, { tripId: id }, picked.id), live, n, ready.length, still)
     : buildLiveLab(

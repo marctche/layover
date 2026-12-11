@@ -33,6 +33,12 @@
       '<h1 id="lab-title">Private Hypothesis Lab</h1>' +
       (LAB.explain ? C.emptyHTML(LAB.explain) : '<p>' + esc(LAB.message || 'The Lab is not available yet.') + '</p>') + '</section>';
     C.initChrome();
+    if (LAB.explain && LAB.explain.running) {
+      C.watchPricing(C.tripIdOfPage(), function (view) {
+        var list = $('#pricing-cities');
+        if (list) list.innerHTML = C.pricingRows(view.cities, view.flights === 'pending');
+      });
+    }
   }
 
   function removeDemoNotes() {

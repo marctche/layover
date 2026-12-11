@@ -64,6 +64,16 @@ describe("getPricingProgress", () => {
     expect(Object.fromEntries(view.cities.map((c) => [c.name, c.state]))).toEqual({ Tokyo: "priced", Osaka: "pending" });
     expect(view.stillPricing).toEqual([w.osaka]);
     expect(view.proceed).toBe(false);
+    // Cities are priced but the flights run has not reported yet.
+    expect(view.flights).toBe("pending");
+  });
+
+  it("reports the flights once their counts arrive, and as done when the run is over", async () => {
+    const w = await world();
+    w.runs.set(w.tripId, run({ tripId: w.tripId, progress: { flights: { priced: 6, missing: 1, notRun: 0 }, cities: {} } }));
+    expect((await getPricingProgress(w.store(w.alice), { tripId: w.tripId, now: at(5000) })).flights).toBe("done");
+    w.runs.set(w.tripId, run({ tripId: w.tripId, status: "failed", finishedAt: at(9000).toISOString(), progress: {} }));
+    expect((await getPricingProgress(w.store(w.alice), { tripId: w.tripId, now: at(10_000) })).flights).toBe("done");
   });
 
   it("marks unpriced cities missing, not pending, once the run has finished", async () => {

@@ -238,11 +238,17 @@ describe("latestRunStatus", () => {
 describe("refreshPanel", () => {
   it("offers the button to the coordinator only, and only outside the hourly limit", () => {
     const lastPricedAt = ago(2 * H);
-    expect(refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: null, now: NOW })).toEqual({ lastPricedAt, canRefresh: true, availableAt: null });
-    expect(refreshPanel({ isCoordinator: false, lastPricedAt, lastManualAt: null, now: NOW })).toEqual({ lastPricedAt, canRefresh: false, availableAt: null });
+    expect(refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: null, now: NOW })).toEqual({ lastPricedAt, canRefresh: true, availableAt: null, running: false });
+    expect(refreshPanel({ isCoordinator: false, lastPricedAt, lastManualAt: null, now: NOW })).toEqual({ lastPricedAt, canRefresh: false, availableAt: null, running: false });
     const limited = refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: ago(10 * 60_000), now: NOW });
     expect(limited.canRefresh).toBe(false);
     expect(limited.availableAt).toBe(new Date(NOW.getTime() + 50 * 60_000).toISOString());
     expect(refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: ago(H), now: NOW }).canRefresh).toBe(true);
+  });
+
+  it("offers no refresh to anyone while a run is going", () => {
+    const lastPricedAt = ago(2 * H);
+    expect(refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: null, now: NOW, running: true })).toEqual({ lastPricedAt, canRefresh: false, availableAt: null, running: true });
+    expect(refreshPanel({ isCoordinator: true, lastPricedAt, lastManualAt: ago(10 * 60_000), now: NOW, running: true }).availableAt).toBeNull();
   });
 });
