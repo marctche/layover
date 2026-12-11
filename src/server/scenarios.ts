@@ -15,7 +15,8 @@ import { parseInput, tripScopedInput } from "./schemas";
 import type { PricingStore } from "./pricing-store";
 import type { PlanningStore, ScenarioRow, Store } from "./store";
 
-type Services = Store & PlanningStore;
+type Services = Store & PlanningStore & Pick<PricingStore, "listCityCosts">;
+
 
 /**
  * Reads everything the engine input is built from, and nothing else. It never calls
@@ -30,7 +31,7 @@ type Services = Store & PlanningStore;
  * redacted per viewer (see domain/engine/redact.ts) or no longer stored group-visible;
  * today results carry no headroom, so `runScenario` and `listScenarios` return them as saved.
  */
-export async function loadEngineSnapshot(store: Services & Partial<Pick<PricingStore, "listCityCosts">>, tripId: string): Promise<EngineSnapshot> {
+export async function loadEngineSnapshot(store: Services, tripId: string): Promise<EngineSnapshot> {
   const trip = await store.getTrip(tripId);
   if (!trip) throw new ServiceError("not_found");
   const [constraints, members, destinations, destinationConstraints, fixedEvents, preferences, quotes, cityCosts] =
@@ -42,8 +43,7 @@ export async function loadEngineSnapshot(store: Services & Partial<Pick<PricingS
       store.listFixedEvents(tripId),
       store.listPreferences(tripId),
       store.listQuotes(tripId),
-      // Wired in with the pricing service; a store without it has no stored city costs yet.
-      store.listCityCosts ? store.listCityCosts(tripId) : Promise.resolve([]),
+      store.listCityCosts(tripId),
     ]);
   return { trip, constraints, members, destinations, destinationConstraints, fixedEvents, preferences, quotes, cityCosts };
 }

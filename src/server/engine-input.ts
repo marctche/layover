@@ -22,9 +22,6 @@ export const ENGINE_VERSION = "2026-12-10.1";
 /** The one home every traveler departs from. Per-member home airports are stored but not mapped yet. */
 export const HOME_ID = "home";
 
-/** Marks the old zero placeholder quote. Stored city costs never carry it; kept for the routes view check. */
-export const CITY_COSTS_PROVIDER = "not-entered";
-
 /**
  * Everything the engine input is built from. There is deliberately no budget field:
  * budget ceilings are private to their owner, and how the engine may use them is an open
@@ -49,7 +46,7 @@ export type EngineInputIssue =
   | { code: "flexible_dates_unsupported"; message: string }
   | { code: "no_destinations"; message: string };
 
-export type QuoteExclusionReason = "expired" | "currency_mismatch" | "adults_not_one";
+export type QuoteExclusionReason = "expired" | "currency_mismatch" | "adults_not_one" | "superseded";
 
 export interface ExcludedQuote {
   quoteId: string;
@@ -198,12 +195,24 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
     .map((m) => ({ id: m.userId, name: m.displayName.trim() || "Traveler", home: HOME_ID }))
     .sort(byKey((t) => t.id));
 
+  // A refresh adds new machine rows beside the old ones. Per leg or fare, only the newest counts;
+  // manual rows are never superseded.
+  const quoteKey = (q: QuoteRow) => JSON.stringify([q.kind, q.mode, q.fromDestinationId, q.toDestinationId, q.returnFromDestinationId, q.scope, q.createdBy]);
+  const newestMachine = new Map<string, QuoteRow>();
+  for (const q of snap.quotes) {
+    if (q.source === "manual") continue;
+    const best = newestMachine.get(quoteKey(q));
+    if (!best || Date.parse(q.fetchedAt) > Date.parse(best.fetchedAt)) newestMachine.set(quoteKey(q), q);
+  }
+
   const excludedQuotes: ExcludedQuote[] = [];
   const legs: Leg[] = [];
   const longHaulFares: LongHaulFare[] = [];
   for (const q of snap.quotes) {
     const reason: QuoteExclusionReason | null =
-      q.expiresAt !== null && Date.parse(q.expiresAt) <= now.getTime()
+      q.source !== "manual" && newestMachine.get(quoteKey(q)) !== q
+        ? "superseded"
+        : q.expiresAt !== null && Date.parse(q.expiresAt) <= now.getTime()
         ? "expired"
         : q.currency !== currency
           ? "currency_mismatch"

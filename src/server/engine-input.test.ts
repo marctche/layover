@@ -409,6 +409,23 @@ describe("quote filtering", () => {
   });
 });
 
+describe("refreshed machine quotes", () => {
+  it("uses only the newest live quote for a leg and reports the older one as superseded", () => {
+    const old = quote({ source: "live", amountMinor: 20000, fetchedAt: "2026-11-09T00:00:00Z" });
+    const fresh = quote({ source: "live", amountMinor: 26000, fetchedAt: "2026-11-09T12:00:00Z" });
+    const r = ok(snapshot({ quotes: [fresh, old] }));
+    expect(r.input.legs.map((l) => l.pricePerPerson.price.amountMinor)).toEqual([26000]);
+    expect(r.excludedQuotes).toEqual([{ quoteId: old.id, reason: "superseded" }]);
+  });
+
+  it("never supersedes a manual quote, and keeps live quotes for different legs", () => {
+    const manual = quote({ source: "manual" });
+    const live = quote({ source: "live", fetchedAt: "2026-11-09T12:00:00Z" });
+    const other = quote({ source: "live", fromDestinationId: seoul, toDestinationId: tokyo });
+    expect(ok(snapshot({ quotes: [manual, live, other] })).input.legs).toHaveLength(3);
+  });
+});
+
 describe("no budget data in the engine input", () => {
   it("never sets a budget ceiling on a traveler and leaks no budget key anywhere", () => {
     const { input } = ok(snapshot());

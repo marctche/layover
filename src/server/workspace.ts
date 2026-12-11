@@ -21,9 +21,11 @@ import {
   suggestCityInput,
   suggestCountryInput,
 } from "./schemas";
+import type { PricingStore } from "./pricing-store";
 import type { DestinationRow, FixedEventRow, PlanningStore, Store, TripStage, WorkspaceStore } from "./store";
 
-export type Services = Store & PlanningStore & WorkspaceStore;
+/** `listCityCosts` carries the stored lodging and daily-spend prices the engine input reads. */
+export type Services = Store & PlanningStore & WorkspaceStore & Pick<PricingStore, "listCityCosts">;
 
 const AIRPORTS = airports as Airport[];
 
