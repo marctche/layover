@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { citiesInCountry } from "@/domain/countries/countries";
+import { buildLiveTrip } from "@/ui/v11/live";
+import { buildLiveLab, buildLiveLabOutcome, buildLiveRoutes, headlineCost } from "@/ui/v11/live-routes";
+import { swapInLiveLab } from "@/ui/v11/page";
 import { MemoryDb } from "../../tests/helpers/memory-store";
 import { ServiceError } from "./errors";
 import { setOwnBudgetAmount } from "./planning";
 import { applyLabAsk, getLabView, getRoutesView, type LabOutcome, type RouteView } from "./routes-view";
 import type { QuoteRow } from "./store";
 import { advanceTripStage, createTripSetup, saveMyRankingBoard } from "./workspace";
+import { getTripWorkspaceView } from "./workspace-views";
 
 const NOW = new Date("2026-12-01T00:00:00Z");
 const code = async (p: Promise<unknown>) => {
@@ -208,6 +212,48 @@ describe("getRoutesView routes", () => {
   });
 });
 
+describe("getRoutesView cost detail", () => {
+  it("brackets the cost with the low and high price tiers and labels each part's source", async () => {
+    const { A, tripId } = await world();
+    const v = await ready(getRoutesView(A, { tripId }, NOW));
+    for (const r of v.routes) {
+      const nights = r.totalNights;
+      // Every city is stored at 60 / 90 / 140 lodging and 40 / 60 / 90 daily, so the tiers are exact.
+      expect(r.cost.lodging).toBe(9_000 * nights);
+      expect(r.cost.lodgingRange).toEqual({ low: 6_000 * nights, high: 14_000 * nights });
+      expect(r.cost.dailyRange).toEqual({ low: 4_000 * nights, high: 9_000 * nights });
+      expect(r.cost.range.low).toBe(r.cost.total - 3_000 * nights - 2_000 * nights);
+      expect(r.cost.range.high).toBe(r.cost.total + 5_000 * nights + 3_000 * nights);
+      expect(r.partSources).toEqual({ international: ["live"], intercity: ["live"], lodging: ["live"], daily: ["estimate"] });
+      expect(r.fx).toEqual([]);
+      expect(r.staleCities).toEqual([]);
+    }
+  });
+
+  it("states the conversion rate and date behind a converted price", async () => {
+    const { A, db, tripId } = await world();
+    for (const c of db.data(tripId).cityCosts) if (c.category === "daily_spend") Object.assign(c, { fxRate: 1.37, fxDate: "2026-11-27" });
+    const v = await ready(getRoutesView(A, { tripId }, NOW));
+    expect(v.routes[0]!.fx).toEqual([{ rate: 1.37, date: "2026-11-27" }]);
+  });
+
+  it("flags a city whose stored price is past its expiry instead of hiding it", async () => {
+    const { A, db, tripId, seoul } = await world();
+    for (const c of db.data(tripId).cityCosts) if (c.destinationId === seoul && c.category === "lodging") c.expiresAt = "2026-11-30T00:00:00Z";
+    const v = await ready(getRoutesView(A, { tripId }, NOW));
+    const withSeoul = v.routes.find((r) => r.stops.some((s) => s.name === "Seoul"));
+    expect(withSeoul?.staleCities).toEqual(["Seoul"]);
+    expect(v.routes.find((r) => !r.stops.some((s) => s.name === "Seoul"))?.staleCities ?? []).toEqual([]);
+  });
+
+  it("names a city with no stored price instead of showing zero", async () => {
+    const { A, db, tripId, osaka } = await world();
+    db.data(tripId).cityCosts = db.data(tripId).cityCosts.filter((c) => !(c.destinationId === osaka && c.category === "daily_spend"));
+    const view = await getRoutesView(A, { tripId }, NOW);
+    expect(view.availability).toEqual({ state: "missing_prices", gaps: [{ cityId: osaka, name: "Osaka", categories: ["daily_spend"] }] });
+  });
+});
+
 describe("Lab", () => {
   async function lab() {
     const w = await world();
@@ -363,5 +409,124 @@ describe("getRoutesView saved scenarios", () => {
     expect(bobView.routes.map((r) => r.cost)).toEqual(before.routes.map((r) => r.cost));
     const withOsaka = (v: typeof mineView) => v.routes.filter((r) => r.stops.some((s) => s.name === "Osaka"));
     expect(withOsaka(mineView)[0]!.cost.lodging).toBeGreaterThan(withOsaka(bobView)[0]!.cost.lodging);
+  });
+});
+
+// Seam 3: the payloads the v11 Routes and Lab pages read, built from a seeded trip.
+describe("v11 Routes and Lab payloads", () => {
+  async function payloads(who: "A" | "B" | "C" = "B", still: string[] = []) {
+    const w = await world();
+    const store = w[who];
+    const wv = await getTripWorkspaceView(store, { tripId: w.tripId });
+    const live = buildLiveTrip(wv, [], "Viewer").live;
+    const view = await getRoutesView(store, { tripId: w.tripId }, NOW);
+    return { ...w, store, live, view, routes: buildLiveRoutes(view, live, still) };
+  }
+
+  it("carries real cities, the cost split, ranges and source labels", async () => {
+    const { routes, live, osaka } = await payloads();
+    expect(routes.state).toBe("ready");
+    const first = routes.routes[0]!;
+    expect(first.n).toBe(1);
+    expect(first.stops.map((s) => s.name)).toContain("Tokyo");
+    // Stops carry the page's own city codes, so the map and the cards agree with the trip page.
+    for (const s of first.stops) expect(live.cities[s.code]?.destId).toBe(s.destId);
+    expect(first.parts.map((p) => p.key)).toEqual(["flights", "legs", "lodging", "daily"]);
+    expect(first.parts.reduce((n, p) => n + p.minor, 0)).toBe(first.priceMinor);
+    expect(first.price).toMatch(/^(US)?\$[\d,]+ to (US)?\$[\d,]+ per person$/);
+    const byKey = Object.fromEntries(first.parts.map((p) => [p.key, p]));
+    expect(byKey.lodging!.source).toBe("Saved quote");
+    expect(byKey.daily!.source).toBe("Estimate");
+    expect(byKey.lodging!.text).toContain(" to ");
+    expect(first.legs.every((l) => l.fromId && l.toId && l.minutes > 0)).toBe(true);
+    expect(osaka).toBeTruthy();
+    expect(headlineCost(routes)?.price).toBe(first.price);
+  });
+
+  it("states the rate and date of a converted price", async () => {
+    const w = await world();
+    for (const c of w.db.data(w.tripId).cityCosts) if (c.category === "daily_spend") Object.assign(c, { fxRate: 1.37, fxDate: "2026-11-27" });
+    const live = buildLiveTrip(await getTripWorkspaceView(w.B, { tripId: w.tripId }), [], "B").live;
+    const routes = buildLiveRoutes(await getRoutesView(w.B, { tripId: w.tripId }, NOW), live, []);
+    expect(routes.routes[0]!.fx).toEqual(["Converted at 1.37 on Nov 27"]);
+  });
+
+  it("shows only the viewer's own budget fit and never another member's amount or band", async () => {
+    const w = await world();
+    await setOwnBudgetAmount(w.A, { tripId: w.tripId, amountMinor: 123_457_00 });
+    await setOwnBudgetAmount(w.C, { tripId: w.tripId, amountMinor: 76_543_21 });
+    await setOwnBudgetAmount(w.B, { tripId: w.tripId, amountMinor: 1_000_00 });
+    const live = buildLiveTrip(await getTripWorkspaceView(w.B, { tripId: w.tripId }), [], "B").live;
+    const view = await getRoutesView(w.B, { tripId: w.tripId }, NOW);
+    const routes = buildLiveRoutes(view, live, []);
+    const lab = buildLiveLab(await getLabView(w.B, { tripId: w.tripId }, routes.routes[0]!.id, NOW), live, 1, routes.routes.length, []);
+    const first = routes.routes[0]!;
+    const out = await applyLabAsk(w.B, { tripId: w.tripId, routeId: first.id, stops: first.stops.map((s) => ({ cityId: s.destId, nights: s.nights })), edits: lab.suggestions[0]!.edits }, NOW);
+    const outcome = buildLiveLabOutcome(out, live, 1, "USD");
+    expect(first.budget?.over).toBe(true);
+    expect(first.budget?.text).toMatch(/^Above your budget by about (US)?\$/);
+    for (const payload of [routes, lab, outcome]) {
+      const text = JSON.stringify(payload);
+      for (const secret of ["12345700", "123457", "7654321", "76543", "under_2k", "4k_plus", "2k_3k"]) expect(text).not.toContain(secret);
+    }
+    // Everyone else gets no fit at all, not a fit against someone else's number.
+    const other = buildLiveRoutes(await getRoutesView(w.C, { tripId: w.tripId }, NOW), live, []);
+    expect(other.routes[0]!.budget?.text ?? "").not.toContain("1,000");
+  });
+
+  it("explains a missing price, a missing flight price and a run still going instead of showing zero", async () => {
+    const w = await world();
+    const live = buildLiveTrip(await getTripWorkspaceView(w.A, { tripId: w.tripId }), [], "A").live;
+    w.db.data(w.tripId).cityCosts = w.db.data(w.tripId).cityCosts.filter((c) => !(c.destinationId === w.osaka && c.category === "lodging"));
+    const missing = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, ["Osaka"]);
+    expect(missing.state).toBe("missing_prices");
+    expect(missing.routes).toEqual([]);
+    expect(missing.gaps).toEqual([{ name: "Osaka", text: "No lodging price for Osaka", href: `/trips/${w.tripId}/cities/${w.osaka}` }]);
+    expect(missing.stillPricing).toEqual(["Osaka"]);
+    expect(missing.message).toMatch(/still coming in/);
+    const none = await world({ prices: false });
+    const live2 = buildLiveTrip(await getTripWorkspaceView(none.A, { tripId: none.tripId }), [], "A").live;
+    expect(buildLiveRoutes(await getRoutesView(none.A, { tripId: none.tripId }, NOW), live2, []).state).toBe("no_prices");
+  });
+
+  it("flags a stale price on the route that uses it", async () => {
+    const w = await world();
+    for (const c of w.db.data(w.tripId).cityCosts) if (c.destinationId === w.tokyo && c.category === "lodging") c.expiresAt = "2026-11-30T00:00:00Z";
+    const live = buildLiveTrip(await getTripWorkspaceView(w.A, { tripId: w.tripId }), [], "A").live;
+    const routes = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, []);
+    expect(routes.routes[0]!.stale).toBe("Tokyo price is out of date");
+  });
+
+  it("prices Lab edits on the same stored prices and labels a leg with no quote as an estimate", async () => {
+    const w = await world();
+    const live = buildLiveTrip(await getTripWorkspaceView(w.A, { tripId: w.tripId }), [], "A").live;
+    // Seoul to Osaka and back have no quote, so any route that hops between them needs a distance estimate.
+    const quotes = w.db.data(w.tripId).quotes;
+    w.db.data(w.tripId).quotes = quotes.filter((q) => !(q.kind === "leg" && [w.osaka, w.seoul].includes(q.fromDestinationId ?? "") && [w.osaka, w.seoul].includes(q.toDestinationId ?? "")));
+    const routes = buildLiveRoutes(await getRoutesView(w.A, { tripId: w.tripId }, NOW), live, []);
+    const base = routes.routes.find((r) => r.stops.length === 3 && r.stops[1]!.destId !== w.tokyo);
+    expect(base).toBeTruthy();
+    expect(routes.routes.flatMap((r) => r.legs).some((l) => l.estimated && l.source === "Estimate")).toBe(true);
+    const lab = buildLiveLab(await getLabView(w.A, { tripId: w.tripId }, base!.id, NOW), live, 1, routes.routes.length, []);
+    expect(lab.state).toBe("ready");
+    expect(lab.baseline?.id).toBe(base!.id);
+    expect(lab.cities.find((c) => c.destId === w.tokyo)?.required).toBe(true);
+    const stops = base!.stops.map((s) => ({ cityId: s.destId, nights: s.nights }));
+    const ask = lab.suggestions.find((s) => s.edits[0]?.type === "remove");
+    const out = buildLiveLabOutcome(await applyLabAsk(w.A, { tripId: w.tripId, routeId: base!.id, stops, edits: ask!.edits }, NOW), live, 1, "USD");
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.diff.cost).toMatch(/^(Saves|Adds) (US)?\$/);
+    expect(out.evaluation.stops.length).toBe(2);
+    // The Lab's evaluation is the engine's answer on the same stored prices as the Routes page.
+    expect(out.evaluation.parts.map((p) => p.key)).toEqual(["flights", "legs", "lodging", "daily"]);
+    expect(out.evaluation.legs.every((l) => (l.estimated ? l.source === "Estimate" : l.source !== "Estimate"))).toBe(true);
+  });
+
+  it("serves the demo page untouched unless the server sent a live Lab", () => {
+    const html = '<script src="prototype-facts.js"></script>\n<script src="prototype-variant-e.js"></script>\n<script src="lab-mount-e.js"></script>\n<script src="lab.js"></script>';
+    const live = swapInLiveLab(html);
+    expect(live).toBe('<script src="lab-live.js"></script>');
+    expect(html).toContain("prototype-facts.js");
   });
 });

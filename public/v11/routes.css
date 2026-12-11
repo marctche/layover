@@ -430,3 +430,16 @@
     align-items: flex-start;
   }
 }
+
+/* Live routes: cost split, notes, leg prices */
+.route-empty { grid-column: 1 / -1; }
+.route-empty ul { margin: 8px 0 0; padding-left: 18px; }
+.route-note { margin: 6px 0 0; font-size: 12px; color: var(--muted, #6b6b66); }
+.route-parts { margin-top: 8px; font-size: 13px; }
+.route-parts summary { cursor: pointer; font-weight: 500; }
+.route-src { font-size: 11px; opacity: .7; }
+.route-legs-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.route-leg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.route-leg-row > span:first-child { flex: 1 1 auto; }
+.route-price-form { flex-basis: 100%; display: flex; gap: 6px; align-items: center; }
+.route-price-form input { width: 120px; padding: 4px 8px; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; }

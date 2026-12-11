@@ -1,0 +1,301 @@
+import type { RouteDiff } from "@/domain/engine/diff";
+import type { AlternativeLabel } from "@/domain/engine/types";
+import { formatDateSpan, formatDuration, formatNights, formatWhole, SOURCE_LABELS } from "@/domain/format";
+import { money } from "@/domain/money/money";
+import type { PriceSource } from "@/domain/trip/types";
+import type { LabOutcome, LabPageView, LabSuggestion, RouteView, RoutesAvailability, RoutesPageView } from "@/server";
+import type { LiveTrip } from "./live";
+
+// The Routes and Lab payloads for window.LAYOVER_LIVE. Everything is built from the viewer's own
+// read models (`getRoutesView`, `getLabView`, `applyLabAsk`), which carry only the viewer's own
+// budget fit, so no other member's budget amount can reach this file. Money is formatted here so
+// the page scripts only place strings.
+
+const BADGE: Record<AlternativeLabel, string> = {
+  most_wanted: "Most wanted",
+  within_budget: "Within budget",
+  more_balanced: "More balanced",
+  cheapest: "Cheapest",
+  least_travel: "Least travel",
+  pareto_alternative: "Another option",
+};
+
+export interface LivePart {
+  key: "flights" | "legs" | "lodging" | "daily";
+  label: string;
+  /** The amount, or its low to high range. */
+  text: string;
+  /** Where the number came from, e.g. "Saved quote, Estimate". Empty when nothing backs it. */
+  source: string;
+  minor: number;
+}
+
+export interface LiveLeg {
+  from: string;
+  to: string;
+  fromId: string;
+  toId: string;
+  minutes: number;
+  duration: string;
+  mode: "flight" | "train" | "bus";
+  source: string;
+  estimated: boolean;
+  longTravelDay: boolean;
+}
+
+export interface LiveRoute {
+  /** The engine's route id; the Lab asks for the route by it. */
+  id: string;
+  n: number;
+  badge: string;
+  badgeClass: "badge--ink" | "badge--secondary";
+  stops: { code: string; destId: string; name: string; nights: number }[];
+  legs: LiveLeg[];
+  nights: number;
+  dates: string;
+  startISO: string;
+  endISO: string;
+  travelMinutes: number;
+  travel: string;
+  /** "$2,450 to $2,780 per person". */
+  price: string;
+  priceMinor: number;
+  parts: LivePart[];
+  /** Which kinds of source sit behind the total, e.g. "Saved quote, Estimate". */
+  sources: string;
+  fx: string[];
+  stale: string | null;
+  /** The viewer's own fit against their own ceiling. Null when they have none. */
+  budget: { over: boolean; text: string } | null;
+  topCities: string | null;
+  summary: string[];
+}
+
+export interface LiveRoutes {
+  state: RoutesAvailability["state"];
+  /** What the page says when there are no routes to show. */
+  message: string | null;
+  details: string[];
+  /** Cities with no saved price, with a link to enter one. */
+  gaps: { name: string; text: string; href: string }[];
+  stillPricing: string[];
+  routes: LiveRoute[];
+  currency: string;
+  hasBudget: boolean;
+  /** "Prices saved Nov 28" style note for the oldest saved quote. */
+  oldest: string | null;
+  lodgingIncluded: boolean;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const day = (iso: string) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
+
+const sourceText = (sources: PriceSource[]) => [...new Set(sources)].map((s) => SOURCE_LABELS[s]).join(", ");
+const range = (low: number, high: number, currency: string) =>
+  low === high ? formatWhole(money(low, currency)) : `${formatWhole(money(low, currency))} to ${formatWhole(money(high, currency))}`;
+
+function codeMap(live: LiveTrip): (destId: string) => string {
+  const byId = new Map(Object.values(live.cities).map((c) => [c.destId, c.code]));
+  return (id) => byId.get(id) ?? id;
+}
+
+export function liveRoute(r: RouteView, n: number, live: LiveTrip): LiveRoute {
+  const code = codeMap(live);
+  const cur = r.cost.currency;
+  const parts: LivePart[] = [
+    { key: "flights", label: "Flights in and out", text: formatWhole(money(r.cost.international, cur)), source: sourceText(r.partSources.international), minor: r.cost.international },
+    { key: "legs", label: "Between cities", text: formatWhole(money(r.cost.intercity, cur)), source: sourceText(r.partSources.intercity), minor: r.cost.intercity },
+    { key: "lodging", label: "Lodging", text: range(r.cost.lodgingRange.low, r.cost.lodgingRange.high, cur), source: sourceText(r.partSources.lodging), minor: r.cost.lodging },
+    { key: "daily", label: "Daily spend", text: range(r.cost.dailyRange.low, r.cost.dailyRange.high, cur), source: sourceText(r.partSources.daily), minor: r.cost.daily },
+  ];
+  const over = r.budget?.overBudget ?? false;
+  return {
+    id: r.id,
+    n,
+    badge: BADGE[r.labels[0] ?? "pareto_alternative"],
+    badgeClass: r.labels[0] === "most_wanted" ? "badge--ink" : "badge--secondary",
+    stops: r.stops.map((s) => ({ code: code(s.cityId), destId: s.cityId, name: s.name, nights: s.nights })),
+    legs: r.legs.map((g, i) => {
+      const a = r.stops[i]!;
+      const b = r.stops[i + 1]!;
+      return {
+        from: code(a.cityId),
+        to: code(b.cityId),
+        fromId: a.cityId,
+        toId: b.cityId,
+        minutes: g.minutes,
+        duration: formatDuration(g.minutes),
+        mode: g.mode,
+        source: g.estimated ? "Estimate" : SOURCE_LABELS[g.source],
+        estimated: g.estimated,
+        longTravelDay: g.longTravelDay,
+      };
+    }),
+    nights: r.totalNights,
+    dates: formatDateSpan(r.startDate, r.endDate),
+    startISO: r.startDate,
+    endISO: r.endDate,
+    travelMinutes: r.travelMinutes,
+    travel: formatDuration(r.travelMinutes),
+    price: `${range(r.cost.range.low, r.cost.range.high, cur)} per person`,
+    priceMinor: r.cost.total,
+    parts,
+    sources: sourceText(r.sources),
+    fx: r.fx.map((f) => `Converted at ${f.rate} on ${day(f.date)}`),
+    stale: r.staleCities.length > 0 ? `${r.staleCities.join(", ")} ${r.staleCities.length === 1 ? "price is" : "prices are"} out of date` : null,
+    budget: r.budget
+      ? {
+          over,
+          text: over
+            ? `Above your budget by about ${formatWhole(money(-r.budget.headroomMinor, cur))}`
+            : `Within your budget with about ${formatWhole(money(r.budget.headroomMinor, cur))} to spare`,
+        }
+      : null,
+    topCities: r.loveIt ? `${r.loveIt.covered} of ${r.loveIt.total}` : null,
+    summary: r.summary,
+  };
+}
+
+function empty(state: RoutesAvailability["state"], over: Partial<LiveRoutes> = {}): LiveRoutes {
+  return { state, message: null, details: [], gaps: [], stillPricing: [], routes: [], currency: "", hasBudget: false, oldest: null, lodgingIncluded: false, ...over };
+}
+
+const CATEGORY_TEXT = { lodging: "lodging", daily_spend: "daily spend" } as const;
+
+export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPricing: string[]): LiveRoutes {
+  const a = view.availability;
+  const base = { stillPricing, currency: view.chrome.currency };
+  switch (a.state) {
+    case "locked":
+      return empty("locked", { ...base, message: "Routes open once the coordinator moves the trip on from rating cities." });
+    case "waiting":
+      return empty("waiting", { ...base, message: a.waitingOn.length ? `Waiting on ${a.waitingOn.join(", ")} to rank their cities.` : "Waiting on everyone to rank their cities." });
+    case "setup":
+      return empty("setup", { ...base, message: "Routes need a little more setup.", details: a.issues });
+    case "no_prices":
+      return empty("no_prices", { ...base, message: stillPricing.length ? "Prices are still coming in." : "No flight prices are saved yet. Add a price or ask the coordinator to refresh." });
+    case "missing_prices":
+      return empty("missing_prices", {
+        ...base,
+        message: stillPricing.length ? "Some prices are still coming in." : "Some cities have no saved price yet, so routes would be guesses.",
+        gaps: a.gaps.map((g) => ({
+          name: g.name,
+          text: `No ${g.categories.map((c) => CATEGORY_TEXT[c]).join(" or ")} price for ${g.name}`,
+          href: `/trips/${encodeURIComponent(view.chrome.tripId)}/cities/${encodeURIComponent(g.cityId)}`,
+        })),
+      });
+    case "none":
+      return empty("none", { ...base, message: a.message, details: a.dropOptions.map((d) => `Without ${d.name}: ${d.feasibleCount} ${d.feasibleCount === 1 ? "route fits" : "routes fit"}`) });
+    case "ready":
+      return empty("ready", {
+        ...base,
+        routes: a.routes.map((r, i) => liveRoute(r, i + 1, live)),
+        hasBudget: a.hasBudget,
+        currency: a.currency,
+        lodgingIncluded: a.lodgingIncluded,
+        oldest: a.oldestQuoteAt ? `Oldest saved quote ${day(a.oldestQuoteAt.slice(0, 10))}` : null,
+      });
+  }
+}
+
+/** The trip page's headline: the viewer's own figure for the Most Wanted route, from the same data as the Routes page. */
+export function headlineCost(routes: LiveRoutes): { price: string; sources: string } | null {
+  const best = routes.routes[0];
+  return best ? { price: best.price, sources: best.sources } : null;
+}
+
+// ---------------------------------------------------------------- Lab
+
+export interface LiveLabCity {
+  code: string;
+  destId: string;
+  name: string;
+  required: boolean;
+  reason: string | null;
+  minNights: number;
+  maxNights: number | null;
+}
+
+export interface LiveSuggestion {
+  id: string;
+  label: string;
+  edits: LabSuggestion["edits"];
+}
+
+export interface LiveLab {
+  state: "ready" | "unavailable";
+  message: string | null;
+  routeN: number;
+  /** How many routes the Routes page offers, for the route switch. */
+  routeCount: number;
+  baseline: LiveRoute | null;
+  cities: LiveLabCity[];
+  suggestions: LiveSuggestion[];
+  currency: string;
+  hasBudget: boolean;
+  stillPricing: string[];
+}
+
+export function buildLiveLab(view: LabPageView, live: LiveTrip, routeN: number, routeCount: number, stillPricing: string[]): LiveLab {
+  const code = codeMap(live);
+  return {
+    state: view.state,
+    message: view.message,
+    routeN,
+    routeCount,
+    baseline: view.baseline ? liveRoute(view.baseline, routeN, live) : null,
+    cities: view.cities.map((c) => ({ code: code(c.id), destId: c.id, name: c.name, required: c.required, reason: c.requiredReason, minNights: c.minNights, maxNights: c.maxNights })),
+    suggestions: view.suggestions.map((s) => ({ id: s.id, label: s.label, edits: s.edits })),
+    currency: view.currency,
+    hasBudget: view.hasBudget,
+    stillPricing,
+  };
+}
+
+export interface LiveLabDiff {
+  /** "Saves $320" or "Adds $210". Null when nothing changed. */
+  cost: string | null;
+  costMinor: number;
+  travel: string | null;
+  nights: string | null;
+  dates: string;
+  budget: { over: boolean; text: string } | null;
+}
+
+export type LiveLabOutcome =
+  | { ok: true; evaluation: LiveRoute; diff: LiveLabDiff; suggestions: LiveSuggestion[]; note: string | null }
+  | { ok: false; reasons: string[] };
+
+function labDiff(d: RouteDiff, currency: string): LiveLabDiff {
+  const delta = d.viewerCost?.total.amountMinor ?? 0;
+  const signed = (n: number, more: string, less: string) => (n === 0 ? null : `${n > 0 ? more : less}`);
+  const travel = signed(d.travelMinutesDelta, `${formatDuration(d.travelMinutesDelta)} more in transit`, `${formatDuration(d.travelMinutesDelta)} less in transit`);
+  const nights = signed(d.nightsDelta, `${formatNights(d.nightsDelta)} longer`, `${formatNights(d.nightsDelta)} shorter`);
+  const b = d.viewerBudget;
+  return {
+    cost: delta === 0 ? null : `${delta < 0 ? "Saves" : "Adds"} ${formatWhole(money(delta, currency))}`,
+    costMinor: delta,
+    travel,
+    nights,
+    dates: formatDateSpan(d.startDate.to, d.endDate.to),
+    budget: b
+      ? {
+          over: b.overAfter,
+          text: b.overAfter
+            ? `Above your budget by about ${formatWhole(money(-b.headroomAfter.amountMinor, currency))}`
+            : `Within your budget with about ${formatWhole(money(b.headroomAfter.amountMinor, currency))} to spare`,
+        }
+      : null,
+  };
+}
+
+export function buildLiveLabOutcome(outcome: LabOutcome, live: LiveTrip, routeN: number, currency: string): LiveLabOutcome {
+  if (!outcome.ok) return outcome;
+  return {
+    ok: true,
+    evaluation: liveRoute(outcome.evaluation, routeN, live),
+    diff: labDiff(outcome.diff, currency),
+    suggestions: outcome.suggestions.map((s) => ({ id: s.id, label: s.label, edits: s.edits })),
+    note: outcome.note,
+  };
+}
