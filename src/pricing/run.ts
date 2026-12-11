@@ -67,6 +67,7 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
   const { input } = deps;
   const currency = deps.currency ?? CURRENCY;
   const cityAt = (id: string): LatLng => {
+    if (id === input.home.id) return input.home;
     const c = input.cities.find((x) => x.id === id);
     if (!c) throw new Error(`Search refers to unknown city "${id}"`);
     return c;
@@ -108,6 +109,70 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
   const stopAt = (index: number, reason: string) => {
     for (const s of plan.slice(index)) result.notRun.push({ id: s.id, kind: s.kind, reason });
   };
+
+  /**
+   * Long haul fallback. A kept first/last pair whose open-jaw found nothing (or was held, or
+   * failed) is priced as two one-ways instead: home to the first city on the start date, the last
+   * city to home on the end date. Only the directions those pairs need, deduplicated. These run after
+   * every open-jaw, count toward the same limit, and an unaffordable one is reported as not run.
+   */
+  async function oneWayFallback(): Promise<void> {
+    const skipped = new Set(result.notRun.map((n) => n.id));
+    const pricedIds = new Set(priced.filter((p) => p.kind === "open_jaw").map((p) => p.id));
+    const failed = plan.filter((s) => s.kind === "open_jaw" && s.purpose === "long_haul" && !skipped.has(s.id) && !pricedIds.has(s.id));
+    if (failed.length === 0) return;
+    const out = new Map<string, PlannedSearch>();
+    const back = new Map<string, PlannedSearch>();
+    for (const jaw of failed) {
+      const outLeg = jaw.legs[0];
+      const backLeg = jaw.legs[1];
+      if (!outLeg || !backLeg) continue;
+      if (!out.has(jaw.fromPlace)) {
+        out.set(jaw.fromPlace, {
+          id: `ow:${input.home.id}>${jaw.fromPlace}`,
+          kind: "one_way",
+          legs: [outLeg],
+          purpose: "long_haul",
+          fromPlace: input.home.id,
+          toPlace: jaw.fromPlace,
+          priority: 0,
+          billableCost: 1,
+          reason: `one-way fallback: no open-jaw fare into ${jaw.fromPlace}`,
+        });
+      }
+      if (!back.has(jaw.toPlace)) {
+        back.set(jaw.toPlace, {
+          id: `ow:${jaw.toPlace}>${input.home.id}`,
+          kind: "one_way",
+          legs: [backLeg],
+          purpose: "long_haul",
+          fromPlace: jaw.toPlace,
+          toPlace: input.home.id,
+          priority: 0,
+          billableCost: 1,
+          reason: `one-way fallback: no open-jaw fare out of ${jaw.toPlace}`,
+        });
+      }
+    }
+    const extra = [...out.values(), ...back.values()];
+    for (const [index, search] of extra.entries()) {
+      const params = buildSearchParams({ kind: "one_way", legs: search.legs, currency });
+      if (!(await deps.cache?.get(params)) && remaining() < 1) {
+        for (const s of extra.slice(index)) result.notRun.push({ id: s.id, kind: s.kind, reason: `search limit ${deps.maxSearches} reached: needs 1, 0 remaining` });
+        return;
+      }
+      const fetched = await fetchVerified(search, params, 0);
+      if (!fetched.ok) {
+        miss(search, fetched.reason, fetched.detail);
+        continue;
+      }
+      note(search, fetched.search);
+      const km = haversineKm(cityAt(search.fromPlace), cityAt(search.toPlace));
+      const r = toPricedLeg(fetched.search, { id: search.id, from: search.fromPlace, to: search.toPlace, km });
+      if (r.ok) priced.push(r.priced);
+      else miss(search, r.reason, r.detail);
+    }
+  }
 
   for (const [index, search] of plan.entries()) {
     const isJaw = search.kind === "open_jaw";
@@ -159,6 +224,8 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
     if (r.ok) priced.push(r.priced);
     else miss(search, r.reason, r.detail);
   }
+
+  await oneWayFallback();
 
   const reviewed = reviewPrices(priced);
   result.usable = reviewed.usable;
