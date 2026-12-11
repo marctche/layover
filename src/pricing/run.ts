@@ -227,10 +227,13 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
 
   await oneWayFallback();
 
-  const reviewed = reviewPrices(priced);
-  result.usable = reviewed.usable;
-  result.held = reviewed.held;
-  for (const p of [...reviewed.usable, ...reviewed.held]) {
+  // Home one-ways are transatlantic fares; compared per km with intercity hops they skew the benchmark
+  // both ways, so each group is reviewed against its own kind.
+  const isHomeLeg = (p: Priced) => p.kind === "one_way" && (p.leg.from === input.home.id || p.leg.to === input.home.id);
+  const reviewedGroups = [reviewPrices(priced.filter((p) => !isHomeLeg(p))), reviewPrices(priced.filter(isHomeLeg))];
+  result.usable = reviewedGroups.flatMap((g) => g.usable);
+  result.held = reviewedGroups.flatMap((g) => g.held);
+  for (const p of [...result.usable, ...result.held]) {
     for (const f of p.flags) if (f.severity === "warn") result.warnings.push({ id: p.id, detail: `${f.code}: ${f.detail}` });
   }
   return result;

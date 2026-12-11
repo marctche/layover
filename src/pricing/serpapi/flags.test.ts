@@ -109,6 +109,12 @@ describe("reviewPrices", () => {
     expect(codes(usable.find((p) => p.id === "kef"))).toEqual([]);
   });
 
+  it("sweden 28 numbers: ARN to KEF is not held against the other intercity legs", () => {
+    // CAD, km from the airports: the legs the demo trip priced besides the long-haul ones.
+    const hops = [leg("svg-kef", 260, 1660), leg("kef-svg", 488, 1660), leg("kef-arn", 375, 2270), leg("svg-arn", 167, 880), leg("arn-svg", 167, 880)];
+    expect(reviewPrices([...hops, leg("arn-kef", 184, 2270)]).held).toEqual([]);
+  });
+
   it("still holds a low price when three peers sit within half to double its distance", () => {
     const peers = [leg("p1", 300, 2000), leg("p2", 330, 2200), leg("p3", 310, 2100)];
     const { held } = reviewPrices([...peers, leg("bad", 40, 2400)]);
