@@ -58,6 +58,44 @@ export interface NewPricedCityCost {
   fxRate: number | null;
   fxDate: string | null;
   expiresAt: string | null;
+  /** Google Hotels page for hand spot-checks. */
+  sourceUrl?: string | null;
+  /** When the provider answered; the database stamps now() when omitted. */
+  fetchedAt?: string;
+}
+
+/** A machine-priced flight (secret key only). Always shared and live. */
+export interface NewLiveQuote {
+  kind: "leg" | "long_haul_fare";
+  /** Null for the traveler's home end of a leg, and for a fare. */
+  fromDestinationId: string | null;
+  toDestinationId: string | null;
+  returnFromDestinationId: string | null;
+  originAirport: string | null;
+  destinationAirport: string | null;
+  durationMinutes: number;
+  returnMinutes: number | null;
+  amountMinor: number;
+  currency: string;
+  provider: string;
+  fetchedAt: string;
+  expiresAt: string;
+  /** Google Flights page for hand spot-checks. */
+  sourceUrl: string | null;
+}
+
+/** One stored live quote as the spot-check report lists it. */
+export interface LiveQuoteSample {
+  id: string;
+  tripId: string;
+  kind: "leg" | "long_haul_fare";
+  originAirport: string | null;
+  destinationAirport: string | null;
+  amountMinor: number;
+  currency: string;
+  provider: string | null;
+  fetchedAt: string;
+  sourceUrl: string | null;
 }
 
 export type RunStatus = "queued" | "running" | "succeeded" | "partial" | "failed";
@@ -97,6 +135,9 @@ export interface DailySpendRow {
   provider: string | null;
   fetchedAt: string;
   expiresAt: string | null;
+  /** The pages the estimate cites. */
+  sources: string[];
+  model: string | null;
 }
 
 export type NewDailySpend = Omit<DailySpendRow, "fetchedAt">;
@@ -123,7 +164,7 @@ export interface PriceNotificationRow extends NewPriceNotification {
 const COST_COLUMNS =
   "id, destination_id, category, low_minor, mid_minor, high_minor, currency, source, provider, scope, priced_check_in, priced_check_out, fx_rate, fx_date, fetched_at, expires_at, created_by";
 const RUN_COLUMNS = "id, trip_id, status, reason, searches_used, progress, error, created_at, started_at, finished_at";
-const DAILY_COLUMNS = "city_key, year, currency, low_minor, mid_minor, high_minor, source, provider, fetched_at, expires_at";
+const DAILY_COLUMNS = "city_key, year, currency, low_minor, mid_minor, high_minor, source, provider, fetched_at, expires_at, sources, model";
 const NOTIFICATION_COLUMNS =
   "id, trip_id, user_id, pricing_run_id, direction, subject, label, old_minor, new_minor, currency, priced_at, read_at, created_at";
 
@@ -174,6 +215,8 @@ const toDaily = (r: Row): DailySpendRow => ({
   provider: nullable(r.provider),
   fetchedAt: r.fetched_at as string,
   expiresAt: nullable(r.expires_at),
+  sources: Array.isArray(r.sources) ? (r.sources as string[]) : [],
+  model: nullable(r.model),
 });
 
 const toNotification = (r: Row): PriceNotificationRow => ({
@@ -204,9 +247,15 @@ export interface PricingStore {
   deleteCityCost(tripId: string, id: string): Promise<boolean>;
   /** Secret key only. */
   insertPricedCityCosts(tripId: string, rows: NewPricedCityCost[]): Promise<void>;
+  /** Secret key only. Adds live flight quotes; manual rows and older live rows are left alone. */
+  insertLiveQuotes(tripId: string, rows: NewLiveQuote[]): Promise<void>;
+  /** Secret key only. Most recent live quotes across trips, for the spot-check report. */
+  listLiveQuoteSample(limit: number): Promise<LiveQuoteSample[]>;
 
   createPricingRun(input: { tripId: string; reason: RunReason; requestedBy: string | null }): Promise<PricingRunRow>;
   updatePricingRun(id: string, patch: PricingRunPatch): Promise<void>;
+  /** Secret key only. Searches recorded by runs created at or after `since`, for the daily cap. */
+  searchesUsedSince(since: Date): Promise<number>;
   latestPricingRun(tripId: string): Promise<PricingRunRow | null>;
 
   getDailySpend(cityKey: string, year: number): Promise<DailySpendRow | null>;
@@ -280,9 +329,66 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
           fx_rate: r.fxRate,
           fx_date: r.fxDate,
           expires_at: r.expiresAt,
+          source_url: r.sourceUrl ?? null,
+          fetched_at: r.fetchedAt,
         })),
       );
       if (error) fail(error);
+    },
+
+    async insertLiveQuotes(tripId, rows) {
+      if (rows.length === 0) return;
+      const { error } = await db.from("quotes").insert(
+        rows.map((q) => ({
+          trip_id: tripId,
+          kind: q.kind,
+          mode: "flight",
+          from_destination_id: q.fromDestinationId,
+          to_destination_id: q.toDestinationId,
+          return_from_destination_id: q.returnFromDestinationId,
+          origin_airport: q.originAirport,
+          destination_airport: q.destinationAirport,
+          duration_minutes: q.durationMinutes,
+          return_minutes: q.returnMinutes,
+          amount_minor: q.amountMinor,
+          currency: q.currency,
+          adults: 1,
+          source: "live",
+          scope: "shared",
+          provider: q.provider,
+          fetched_at: q.fetchedAt,
+          expires_at: q.expiresAt,
+          source_url: q.sourceUrl,
+        })),
+      );
+      if (error) fail(error);
+    },
+
+    async listLiveQuoteSample(limit) {
+      return mustList(
+        await db
+          .from("quotes")
+          .select("id, trip_id, kind, origin_airport, destination_airport, amount_minor, currency, provider, fetched_at, source_url")
+          .eq("source", "live")
+          .order("fetched_at", { ascending: false })
+          .limit(limit),
+      ).map((r) => ({
+        id: r.id as string,
+        tripId: r.trip_id as string,
+        kind: r.kind as "leg" | "long_haul_fare",
+        originAirport: nullable<string>(r.origin_airport),
+        destinationAirport: nullable<string>(r.destination_airport),
+        amountMinor: Number(r.amount_minor),
+        currency: r.currency as string,
+        provider: nullable<string>(r.provider),
+        fetchedAt: r.fetched_at as string,
+        sourceUrl: nullable<string>(r.source_url),
+      }));
+    },
+
+    async searchesUsedSince(since) {
+      const rows = mustList(await db.from("pricing_runs").select("searches_used").gte("created_at", since.toISOString()));
+      return rows.reduce((n, r) => n + Number(r.searches_used), 0);
     },
 
     async createPricingRun(input) {
@@ -341,6 +447,8 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
           provider: r.provider,
           fetched_at: new Date().toISOString(),
           expires_at: r.expiresAt,
+          sources: r.sources,
+          model: r.model,
         },
         { onConflict: "city_key,year" },
       );
