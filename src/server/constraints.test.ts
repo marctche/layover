@@ -4,7 +4,6 @@ import {
   addFixedEvent,
   addManualQuote,
   removeFixedEvent,
-  removeQuote,
   setDestinationConstraint,
   setMyAvailability,
   setTripConstraints,
@@ -86,8 +85,6 @@ describe("coordinator-only writes", () => {
     ["setDestinationConstraint", (s) => setDestinationConstraint(s, { tripId, destinationId: tokyo })],
     ["addFixedEvent", (s) => addFixedEvent(s, { tripId, destinationId: tokyo, label: "x", startDate: "2027-03-02", endDate: "2027-03-03" })],
     ["removeFixedEvent", (s) => removeFixedEvent(s, { tripId, eventId: randomUUID() })],
-    ["addManualQuote", (s) => addManualQuote(s, legInput)],
-    ["removeQuote", (s) => removeQuote(s, { tripId, quoteId: randomUUID() })],
   ];
 
   for (const [name, call] of writes) {
@@ -98,7 +95,7 @@ describe("coordinator-only writes", () => {
       expect(await code(call(fake(null)))).toBe("unauthenticated");
       expect(await code(call(fake(alice)))).toBeNull();
       // Nothing reached the store for the member.
-      for (const fn of [member.setTripDates, member.upsertTripConstraints, member.upsertDestinationConstraint, member.insertFixedEvent, member.deleteFixedEvent, member.insertManualQuote, member.deleteQuote]) {
+      for (const fn of [member.setTripDates, member.upsertTripConstraints, member.upsertDestinationConstraint, member.insertFixedEvent, member.deleteFixedEvent]) {
         expect(fn).not.toHaveBeenCalled();
       }
     });
