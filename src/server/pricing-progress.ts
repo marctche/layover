@@ -73,14 +73,14 @@ export async function getPricingProgress(store: ProgressStore, raw: { tripId: st
 
 /**
  * Starts the first pricing run for a new trip. Called from Next `after()`, so it must never throw:
- * a pricing failure is logged and the trip stays as created. `price` is `runTripPricing` in production.
+ * a pricing failure is logged (`reason` defaults to a new trip's first run; the manual refresh passes its own) and the trip stays as created. `price` is `runTripPricing` in production.
  */
 export async function startTripPricing(
   input: { tripId: string; userId: string },
-  deps: { price: (i: { tripId: string; reason: RunReason; requestedBy: string | null }) => Promise<unknown>; log: (message: string) => void },
+  deps: { reason?: RunReason; price: (i: { tripId: string; reason: RunReason; requestedBy: string | null }) => Promise<unknown>; log: (message: string) => void },
 ): Promise<void> {
   try {
-    await deps.price({ tripId: input.tripId, reason: "trip_created", requestedBy: input.userId });
+    await deps.price({ tripId: input.tripId, reason: deps.reason ?? "trip_created", requestedBy: input.userId });
   } catch (error) {
     const why = error instanceof Error ? error.message.slice(0, 200) : "unknown error";
     deps.log(`pricing for new trip ${input.tripId} failed: ${why}`);

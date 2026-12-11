@@ -46,6 +46,7 @@ Copy `.env.example` to `.env.local` for the application and the pricing script. 
 | `ANTHROPIC_API_KEY`                    | For live daily-spend estimates    | Anthropic key for Claude with web search. Server-only.                             |
 | `PRICING_MAX_SEARCHES_PER_TRIP`        | No (default 40)                   | Paid calls (SerpApi plus Claude) one pricing run may make.                         |
 | `PRICING_MAX_SEARCHES_PER_DAY`         | No (default 200)                  | Paid calls across all trips per UTC day.                                           |
+| `CRON_SECRET`                          | For the scheduled refresh         | Bearer secret Vercel Cron sends to `/api/cron/pricing`. Without it the route refuses all calls. |
 | `LAYOVER_TEST_DB_URL`                  | Only for `pnpm test:db`           | Postgres connection string for a database with the migrations applied.             |
 | `LAYOVER_TEST_SUPABASE_URL`            | Only for `pnpm test:auth`         | API URL of the local Supabase stack.                                               |
 | `LAYOVER_TEST_SUPABASE_KEY`            | Only for `pnpm test:auth`         | Publishable (or anon) key of the local stack.                                      |
