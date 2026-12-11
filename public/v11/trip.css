@@ -865,3 +865,5 @@ main.page { padding-top: var(--hero-top); }
 
 .note-empty { padding: 14px 10px; font-size: var(--t-sm); color: var(--muted-fg); list-style: none; }
 #voting-box { margin-top: 10px; display: flex; align-items: center; gap: 12px; font-size: var(--t-xs); color: var(--muted-fg); }
+
+.price-problem { color: var(--muted-fg, #6b6b66); }

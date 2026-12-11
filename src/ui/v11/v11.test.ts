@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
-import { buildLiveRank, buildLiveTrip, needsRankFirst } from "./live";
+import { buildLiveRank, buildLiveTrip, needsRankFirst, rankIsOpen } from "./live";
 import { rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
 
 describe("page rewriting", () => {
@@ -164,6 +164,9 @@ describe("demo mode on the rank page", () => {
 
 describe("page gating", () => {
   it("holds a member who has not ranked back from Routes, but never the coordinator or a ranked member", () => {
+    expect(rankIsOpen("rank_cities")).toBe(true);
+    expect(rankIsOpen("compare_routes")).toBe(false);
+    expect(rankIsOpen("approved")).toBe(false);
     expect(needsRankFirst({ stage: "rank_cities", viewerRanked: false })).toBe(true);
     expect(needsRankFirst({ stage: "rank_cities", viewerRanked: true })).toBe(false);
     expect(needsRankFirst({ stage: "compare_routes", viewerRanked: false })).toBe(false);

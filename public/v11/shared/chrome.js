@@ -246,7 +246,27 @@
     }
   }
 
+  /* Routes and Lab with nothing to show: what is missing, in plain words. Pricing is automatic, so the one action
+     offered is the coordinator's Refresh prices (price-alerts.js wires the button); everyone else is told who to ask. */
+  function emptyHTML(R) {
+    var T = g.TRIP, coord = T && T.live && T.live.viewerRole === 'coordinator';
+    var li = function (t) { return '<li>' + esc(t) + '</li>'; };
+    var lines = (R.notes || []).map(li).join('');
+    var gaps = (R.notes && R.notes.length ? [] : (R.gaps || []).map(function (x) { return x.text + '.'; })).map(li).join('');
+    var flights = (R.flightLines || []).length ? '<p class="miss__k">Flights with no price</p><ul>' + R.flightLines.map(li).join('') + '</ul>' : '';
+    var details = (R.details || []).map(li).join('');
+    var still = (R.stillPricing || []).length ? '<p class="miss__note">Still pricing: ' + esc(R.stillPricing.join(', ')) + '</p>' : '';
+    var act = R.state === 'missing_prices' || R.state === 'no_prices'
+      ? (coord
+        ? '<p class="miss__act"><button type="button" class="btn btn--outline btn--sm" data-refresh-prices="1">Refresh prices</button><span data-refresh-note role="status"></span></p>'
+        : '<p class="miss__note">Ask ' + esc(T && T.coordinatorName ? T.coordinatorName() : 'the coordinator') + ' to refresh prices.</p>')
+      : '';
+    return '<div class="miss"><p class="miss__lead">' + esc(R.message || '') + '</p>' +
+      (lines || gaps ? '<ul>' + lines + gaps + '</ul>' : '') + flights + (details ? '<ul>' + details + '</ul>' : '') + still + act + '</div>';
+  }
+
   g.LChrome = {
+    emptyHTML: emptyHTML,
     icon: icon,
     hydrateIcons: hydrateIcons,
     stamp: stamp,

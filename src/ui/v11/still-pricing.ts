@@ -1,4 +1,5 @@
 import { createServerDb } from "@/db/server";
+import { parseRunGaps, type RunGaps } from "@/server/pricing-gaps";
 import { getPricingProgress } from "@/server/pricing-progress";
 import { createPricingStore } from "@/server/pricing-store";
 import { createSupabaseStore } from "@/server/supabase-store";
@@ -12,5 +13,15 @@ export async function stillPricingNames(tripId: string): Promise<string[]> {
     return view.state === "waiting" ? [] : view.cities.filter((c) => c.state === "pending").map((c) => c.name);
   } catch {
     return [];
+  }
+}
+
+/** What the latest pricing run could not price. Never throws: it only explains a page, it never blocks one. */
+export async function loadRunGaps(tripId: string): Promise<RunGaps | null> {
+  try {
+    const store = createPricingStore(await createServerDb());
+    return parseRunGaps(await store.latestPricingRun(tripId));
+  } catch {
+    return null;
   }
 }

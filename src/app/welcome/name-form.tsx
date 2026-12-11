@@ -8,8 +8,8 @@ export function NameForm({ next }: { next: string }) {
   return (
     <form action={action} className="space-y-3">
       <input type="hidden" name="next" value={next} />
-      <label className="block text-sm font-medium" htmlFor="displayName">
-        What should your group call you?
+      <label className="label block" htmlFor="displayName">
+        Your name
       </label>
       <input
         id="displayName"

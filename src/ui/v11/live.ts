@@ -195,6 +195,11 @@ export function needsRankFirst(view: Pick<TripWorkspaceView, "stage" | "viewerRa
   return view.stage === "rank_cities" && !view.viewerRanked;
 }
 
+/** Ranking exists only in the rank stage: no Rank page, buttons or links before it (never) or after it. */
+export function rankIsOpen(stage: string): boolean {
+  return stage === "rank_cities";
+}
+
 export interface LiveRank {
   /** Ranking is open from the Rank stage until approval. */
   open: boolean;

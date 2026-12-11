@@ -285,10 +285,7 @@
   }
 
   function liveEmptyHTML() {
-    var gaps = LR.gaps.map(function (x) { return '<li>' + LChrome.esc(x.text) + '. <a href="' + LChrome.esc(x.href) + '">Add a price</a></li>'; }).join('');
-    var details = LR.details.map(function (d) { return '<li>' + LChrome.esc(d) + '</li>'; }).join('');
-    var still = LR.stillPricing.length ? '<p class="route-note">Still pricing: ' + LChrome.esc(LR.stillPricing.join(', ')) + '</p>' : '';
-    return '<li class="route-card route-empty"><p>' + LChrome.esc(LR.message || '') + '</p>' + (gaps ? '<ul>' + gaps + '</ul>' : '') + (details ? '<ul>' + details + '</ul>' : '') + still + '</li>';
+    return '<li class="route-card route-empty">' + LChrome.emptyHTML(LR) + '</li>';
   }
 
   function livePost(url, body) {
@@ -364,6 +361,8 @@
     var sub = $('.routes-head__sub');
     if (sub && T.startISO) sub.innerHTML = '<time datetime="' + T.startISO + '">' + LChrome.esc(T.start) + '</time> to <time datetime="' + T.endISO + '">' + LChrome.esc(T.end + ', ' + T.year) + '</time>';
     var step = $('.stage__step'); if (step) step.textContent = 'Step 2 of 3';
+    /* Ranking is only a step while the trip is in it: past that there is no Rank link. */
+    var back = $('.routes-head__back'); if (back && T.live.stage !== 'rank_cities') back.remove();
     var copy = $('.tradeoff__copy');
     var tr = $('.tradeoff');
     var ready = LR.state === 'ready';
@@ -371,9 +370,9 @@
       if (ready) {
         copy.textContent = LR.routes.map(function (r) { return 'Route ' + r.n + '. ' + r.summary.join(' '); }).join(' ');
         var meta = doc.createElement('p'); meta.className = 'route-note';
-        meta.textContent = [LR.oldest, LR.lodgingIncluded ? null : 'Lodging and daily spend are placeholders.', LR.stillPricing.length ? 'Still pricing: ' + LR.stillPricing.join(', ') : null].filter(Boolean).join('. ');
+        meta.textContent = [LR.oldest, LR.lodgingIncluded ? null : 'Lodging and daily spend are placeholders.', LR.stillPricing.length ? 'Still pricing: ' + LR.stillPricing.join(', ') : null].concat(LR.notes || []).filter(Boolean).join('. ');
         if (meta.textContent) tr.appendChild(meta);
-      } else tr.hidden = true;
+      } else { tr.hidden = true; tr.style.display = 'none'; }
     }
     var grid = $('#routes-grid');
     grid.innerHTML = ready ? liveCardsHTML() : liveEmptyHTML();

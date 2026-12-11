@@ -147,11 +147,13 @@
      coordinator, who never ranks, get no button. Demo: the old rating toast. */
   function rankButton(c, extra) {
     if (T.isLive) {
-      if (T.live.toRank.indexOf(c.code) < 0) return '';
+      if (!rankOpen() || T.live.toRank.indexOf(c.code) < 0) return '';
       return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="' + rankHref() + '" data-rank-go="1">Rank<span class="sr"> ' + c.name + '</span></a>';
     }
     return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + c.name + '</span></a>';
   }
+  /* Live: ranking exists only while the trip is in the rank stage. After that (skip-voting trips start past it) there is no Rank button, card, menu item or link. */
+  function rankOpen() { return !T.isLive || T.live.stage === 'rank_cities'; }
   function rankHref() { return (window.LAYOVER_URLS && window.LAYOVER_URLS.rank) || 'rank.html'; }
 
   /* ---------- hero: crew, next step, meters ---------- */
@@ -774,13 +776,19 @@
   function openCityPage(id) {
     var c = T.city(id);
     Float.close(false);
-    if (T.isLive) { goRank(); return; }
+    if (T.isLive) {
+      if (rankOpen()) { goRank(); return; }
+      /* No Rank page past the rank stage: the city's own page (prices) is the place to go. */
+      location.href = '/trips/' + encodeURIComponent(T.live.tripId) + '/cities/' + encodeURIComponent(c.destId);
+      return;
+    }
     toast('Not in this mockup: ' + c.name + ' city page (who suggested it, group answers, nights in routes, travel time, and cost to keep it)', 'info');
   }
 
   /* Rate buttons (both in List view and on unrated Postcards) stop propagation so postcard click never hijacks them */
   doc.addEventListener('click', function (e) {
     var rankGo = e.target.closest('[data-rank-go]');
+    if (rankGo && !rankOpen()) { e.preventDefault(); return; }
     if (rankGo) {
       e.preventDefault();
       e.stopPropagation();
@@ -1164,7 +1172,8 @@
   var rowMenu = $('#row-menu'), clist = $('#clist');
   function rowItems(id) {
     var c = T.city(id), mine = c.answers[T.viewer];
-    var list = [['arrow', 'Open ' + c.name + ' page', 'open'], ['map', 'Show on map', 'map'], ['pencil', T.isLive ? 'Rank cities' : (mine ? 'Change your answer' : 'Rate ' + c.name), 'rate']];
+    var list = [['arrow', 'Open ' + c.name + ' page', 'open'], ['map', 'Show on map', 'map']];
+    if (rankOpen()) list.push(['pencil', T.isLive ? 'Rank cities' : (mine ? 'Change your answer' : 'Rate ' + c.name), 'rate']);
     if (c.state === 'fixed') list.push(['calendar', 'See the fixed date', 'date']);
     list.push(['link', 'Copy link', 'copy']);
     return list.map(function (it) {

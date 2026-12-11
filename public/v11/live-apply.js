@@ -115,7 +115,13 @@
       var still = wait.length ? ['Still ranking: ' + wait.join(', ')] : ['Everyone has ranked.'];
       if (!L.rankableCount) card('Nothing to rank yet', [], '', '');
       else if (coord) card('The group is ranking', still, U.rank, 'See who has ranked', true);
-      else if (L.toRank.length) { /* trip.js already shows the cities to rank */ }
+      else if (L.toRank.length) {
+        /* trip.js builds the "N cities to rank" postcards. If they are missing for any reason, a member with cities to place still gets the card. */
+        if (!stack.querySelector('.postcard [data-rank-go]')) {
+          var n = L.toRank.length;
+          card(n + (n === 1 ? ' city' : ' cities') + ' to rank', L.toRank.map(function (c) { return (T.cities[c] || {}).name || c; }), U.rank, 'Rank ' + (n === 1 ? 'city' : 'cities'), true);
+        }
+      }
       else card('You have ranked', still, U.rank, 'Review your ranking', true);
     } else if (stage === 'compare_routes') {
       card('Compare routes', [], U.routes, 'Go to routes');

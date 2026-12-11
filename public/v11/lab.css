@@ -541,3 +541,13 @@ main.page { padding-top: var(--hero-top); }
 .leg-row__dur { margin-left: 10px; color: var(--muted-fg); font-variant-numeric: tabular-nums; }
 
 .note-empty { padding: 14px 10px; font-size: var(--t-sm); color: var(--muted-fg); list-style: none; }
+
+/* Nothing to show yet: what is missing, in plain words. */
+.miss { padding: 4px 2px; }
+.miss__lead { margin: 0 0 8px; }
+.miss ul { margin: 8px 0 0; padding-left: 18px; }
+.miss__k { margin: 14px 0 0; font-size: 12px; color: #5f5f58; }
+.miss__note { margin: 10px 0 0; font-size: 13px; color: #5f5f58; }
+.miss__act { margin: 14px 0 0; display: flex; align-items: center; gap: 10px; }
+.miss__act [data-refresh-note] { font-size: 13px; color: #5f5f58; }
+.price-problem { color: #5f5f58; }
