@@ -1,0 +1,256 @@
+// Synthetic data for the self-contained /demo flow. Nothing here is a live price: every amount is
+// invented, round and labelled "Demo price" wherever it is shown. The route engine runs on it for real.
+
+export const DEMO_TRIP_ID = "demo";
+export const DEMO_TRIP_NAME = "Asia ’27";
+export const DEMO_CURRENCY = "CAD";
+export const DEMO_START = "2027-04-10";
+export const DEMO_END = "2027-04-26";
+export const HOME_CODE = "YYZ";
+export const HOME_CITY = "Toronto";
+export const HOME_LNG = -79.63;
+export const HOME_LAT = 43.68;
+
+export type MemberId = "jordan" | "alex" | "casey" | "sam";
+
+export interface DemoMember {
+  id: MemberId;
+  name: string;
+  coordinator: boolean;
+  hue: number;
+  /** Private budget ceiling in whole dollars. Only the viewer's own is ever used. */
+  ceiling: number;
+}
+
+export const MEMBERS: DemoMember[] = [
+  { id: "jordan", name: "Jordan", coordinator: true, hue: 25, ceiling: 7500 },
+  { id: "alex", name: "Alex", coordinator: false, hue: 250, ceiling: 7000 },
+  { id: "casey", name: "Casey", coordinator: false, hue: 80, ceiling: 6800 },
+  { id: "sam", name: "Sam", coordinator: false, hue: 165, ceiling: 6600 },
+];
+
+export const PRESENTER: MemberId = "sam";
+
+export interface DemoCity {
+  /** Short code shown beside the city and used in URLs. */
+  code: string;
+  id: string;
+  name: string;
+  cc: string;
+  country: string;
+  lng: number;
+  lat: number;
+  minNights: number;
+  maxNights: number;
+  /** Fixed-event cities and must-visit cities are never ranked. */
+  pinned: boolean;
+  /** Per person per night, whole dollars: low, typical, high. */
+  lodging: [number, number, number];
+  daily: [number, number, number];
+  blurb: string;
+  /** Postcard gradient hues for the city page header. */
+  hues: [number, number];
+}
+
+export const CITIES: DemoCity[] = [
+  { code: "TYO", id: "tokyo", name: "Tokyo", cc: "JP", country: "Japan", lng: 139.69, lat: 35.69, minNights: 3, maxNights: 6, pinned: true, lodging: [85, 125, 200], daily: [60, 85, 130], blurb: "Neighbourhood after neighbourhood, each with its own pace.", hues: [20, 350] },
+  { code: "SEL", id: "seoul", name: "Seoul", cc: "KR", country: "South Korea", lng: 126.98, lat: 37.57, minNights: 2, maxNights: 5, pinned: false, lodging: [65, 95, 150], daily: [50, 70, 110], blurb: "Palaces by day, late food markets by night.", hues: [250, 200] },
+  { code: "BJS", id: "beijing", name: "Beijing", cc: "CN", country: "China", lng: 116.4, lat: 39.9, minNights: 2, maxNights: 5, pinned: false, lodging: [45, 70, 120], daily: [35, 50, 85], blurb: "Imperial scale, hutong lanes and a very long wall.", hues: [30, 60] },
+  { code: "CKG", id: "chongqing", name: "Chongqing", cc: "CN", country: "China", lng: 106.55, lat: 29.56, minNights: 2, maxNights: 4, pinned: false, lodging: [35, 55, 90], daily: [28, 40, 65], blurb: "A mountain city of bridges, river views and hotpot.", hues: [160, 130] },
+  { code: "SZX", id: "shenzhen", name: "Shenzhen", cc: "CN", country: "China", lng: 114.06, lat: 22.54, minNights: 2, maxNights: 4, pinned: false, lodging: [40, 60, 100], daily: [30, 45, 75], blurb: "Fast, young and a short train ride from Hong Kong.", hues: [200, 170] },
+  { code: "HKG", id: "hong-kong", name: "Hong Kong", cc: "HK", country: "Hong Kong", lng: 114.17, lat: 22.32, minNights: 2, maxNights: 5, pinned: true, lodging: [90, 130, 210], daily: [55, 80, 125], blurb: "Harbour, hills and the wedding dinner that fixes the dates.", hues: [340, 310] },
+];
+
+export const EVENT = { id: "hk-wedding", cityId: "hong-kong", startDate: "2027-04-17", endDate: "2027-04-17", label: "Wedding dinner" };
+
+export const cityByCode = (code: string): DemoCity | undefined => CITIES.find((c) => c.code === code);
+export const cityById = (id: string): DemoCity | undefined => CITIES.find((c) => c.id === id);
+
+// ---------------------------------------------------------------- flights
+
+/** Home to city (and back), whole dollars and minutes. */
+const HOME_FLIGHTS: Record<string, [number, number]> = {
+  tokyo: [800, 1480],
+  seoul: [830, 1420],
+  beijing: [810, 1350],
+  chongqing: [1020, 1600],
+  shenzhen: [1010, 1560],
+  "hong-kong": [960, 1540],
+};
+
+/** Between cities, symmetric: minutes, dollars, mode. */
+const PAIRS: [string, string, number, number, "flight" | "train" | "bus"][] = [
+  ["tokyo", "seoul", 150, 290, "flight"],
+  ["tokyo", "beijing", 220, 480, "flight"],
+  ["tokyo", "chongqing", 300, 640, "flight"],
+  ["tokyo", "shenzhen", 330, 560, "flight"],
+  ["tokyo", "hong-kong", 270, 540, "flight"],
+  ["seoul", "beijing", 120, 270, "flight"],
+  ["seoul", "chongqing", 220, 440, "flight"],
+  ["seoul", "shenzhen", 230, 410, "flight"],
+  ["seoul", "hong-kong", 230, 390, "flight"],
+  ["beijing", "chongqing", 180, 240, "flight"],
+  ["beijing", "shenzhen", 210, 270, "flight"],
+  ["beijing", "hong-kong", 220, 300, "flight"],
+  ["chongqing", "shenzhen", 120, 160, "flight"],
+  ["chongqing", "hong-kong", 140, 200, "flight"],
+  ["shenzhen", "hong-kong", 40, 25, "train"],
+];
+
+export interface FixtureLeg {
+  from: string;
+  to: string;
+  minutes: number;
+  dollars: number;
+  mode: "flight" | "train" | "bus";
+}
+
+export function fixtureLegs(): FixtureLeg[] {
+  const out: FixtureLeg[] = [];
+  for (const [id, [mins, dollars]] of Object.entries(HOME_FLIGHTS)) {
+    out.push({ from: "home", to: id, minutes: mins, dollars, mode: "flight" }, { from: id, to: "home", minutes: mins, dollars: dollars + 40, mode: "flight" });
+  }
+  for (const [a, b, minutes, dollars, mode] of PAIRS) {
+    out.push({ from: a, to: b, minutes, dollars, mode }, { from: b, to: a, minutes, dollars, mode });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- rankings
+
+export interface Board {
+  loveIt: string[];
+  sure: string[];
+  pass: string[];
+}
+
+/** Alex and Casey have placed every rankable city. Sam (the presenter) has placed none. Jordan coordinates and does not rank. */
+export const ALEX_BOARD: Board = { loveIt: ["chongqing", "seoul"], sure: ["shenzhen"], pass: ["beijing"] };
+
+export const CASEY_BOARD: Board = { loveIt: ["seoul", "beijing"], sure: ["chongqing"], pass: ["shenzhen"] };
+
+export const RANKABLE: string[] = CITIES.filter((c) => !c.pinned).map((c) => c.id);
+
+// ---------------------------------------------------------------- things to do
+
+export type Category = "Food" | "Sights" | "Culture" | "Outdoors" | "Nightlife" | "Shopping";
+
+export interface Activity {
+  id: string;
+  name: string;
+  category: Category;
+  hours: number;
+  /** Rough cost per person, whole dollars. */
+  cost: number;
+  area: string;
+  /** Soft gradient pair so cards read as postcards without any image. */
+  hue: number;
+}
+
+const a = (id: string, name: string, category: Category, hours: number, cost: number, area: string, hue: number): Activity => ({ id, name, category, hours, cost, area, hue });
+
+export const ACTIVITIES: Record<string, Activity[]> = {
+  tokyo: [
+    a("tyo-1", "Senso-ji and Asakusa lanes", "Culture", 3, 0, "Asakusa", 25),
+    a("tyo-2", "Tsukiji outer market breakfast", "Food", 2, 35, "Tsukiji", 15),
+    a("tyo-3", "Shibuya crossing and Sky view", "Sights", 2, 25, "Shibuya", 280),
+    a("tyo-4", "Meiji Shrine forest walk", "Outdoors", 2, 0, "Harajuku", 140),
+    a("tyo-5", "teamLab digital art museum", "Culture", 3, 45, "Toyosu", 300),
+    a("tyo-6", "Izakaya crawl in Omoide Yokocho", "Nightlife", 3, 55, "Shinjuku", 345),
+    a("tyo-7", "Akihabara arcades and shops", "Shopping", 3, 40, "Akihabara", 200),
+    a("tyo-8", "Day trip to Kamakura", "Outdoors", 8, 30, "Kamakura", 170),
+  ],
+  seoul: [
+    a("sel-1", "Gyeongbokgung Palace and guard change", "Culture", 3, 5, "Jongno", 40),
+    a("sel-2", "Bukchon hanok village walk", "Sights", 2, 0, "Bukchon", 20),
+    a("sel-3", "Gwangjang Market street food", "Food", 2, 25, "Jongno", 10),
+    a("sel-4", "Namsan Tower at sunset", "Sights", 3, 15, "Namsan", 330),
+    a("sel-5", "Korean BBQ dinner in Mapo", "Food", 2, 45, "Mapo", 5),
+    a("sel-6", "Hongdae live music night", "Nightlife", 3, 30, "Hongdae", 290),
+    a("sel-7", "Han River evening picnic", "Outdoors", 2, 20, "Yeouido", 190),
+    a("sel-8", "Myeongdong skincare shopping", "Shopping", 2, 50, "Myeongdong", 350),
+  ],
+  beijing: [
+    a("bjs-1", "Forbidden City early entry", "Culture", 4, 15, "Dongcheng", 15),
+    a("bjs-2", "Great Wall at Mutianyu", "Outdoors", 7, 60, "Huairou", 130),
+    a("bjs-3", "Temple of Heaven morning park", "Sights", 2, 5, "Dongcheng", 100),
+    a("bjs-4", "Peking duck dinner", "Food", 2, 55, "Dongcheng", 25),
+    a("bjs-5", "Hutong tour by bike", "Culture", 3, 25, "Nanluoguxiang", 60),
+    a("bjs-6", "798 Art Zone galleries", "Culture", 3, 10, "Chaoyang", 270),
+    a("bjs-7", "Houhai lake bars", "Nightlife", 3, 30, "Shichahai", 310),
+    a("bjs-8", "Silk Market bargaining", "Shopping", 2, 30, "Chaoyang", 340),
+  ],
+  chongqing: [
+    a("ckg-1", "Hongya Cave at night", "Sights", 2, 5, "Yuzhong", 20),
+    a("ckg-2", "Hotpot dinner, extra spicy", "Food", 2, 30, "Jiefangbei", 5),
+    a("ckg-3", "Yangtze cable car crossing", "Sights", 1, 10, "Yuzhong", 210),
+    a("ckg-4", "Ciqikou old town", "Culture", 3, 5, "Shapingba", 45),
+    a("ckg-5", "Liziba light rail through a building", "Sights", 1, 5, "Yuzhong", 280),
+    a("ckg-6", "Noodle breakfast crawl", "Food", 2, 12, "Yuzhong", 35),
+    a("ckg-7", "Dazu Rock Carvings day trip", "Culture", 8, 45, "Dazu", 90),
+    a("ckg-8", "Riverside tea house evening", "Nightlife", 2, 15, "Nan'an", 150),
+  ],
+  shenzhen: [
+    a("szx-1", "Dafen Oil Painting Village", "Culture", 3, 5, "Longgang", 25),
+    a("szx-2", "OCT Loft creative district", "Shopping", 3, 15, "Nanshan", 300),
+    a("szx-3", "Shekou seafood dinner", "Food", 2, 40, "Shekou", 10),
+    a("szx-4", "Lianhuashan Park sunrise hike", "Outdoors", 3, 0, "Futian", 140),
+    a("szx-5", "Window of the World", "Sights", 4, 35, "Nanshan", 200),
+    a("szx-6", "Huaqiangbei electronics market", "Shopping", 3, 20, "Futian", 220),
+    a("szx-7", "Dapeng old fort and beach", "Outdoors", 6, 25, "Dapeng", 190),
+    a("szx-8", "Rooftop bars in Nanshan", "Nightlife", 3, 45, "Nanshan", 325),
+  ],
+  "hong-kong": [
+    a("hkg-1", "Victoria Peak at dusk", "Sights", 3, 20, "Central", 280),
+    a("hkg-2", "Star Ferry across the harbour", "Sights", 1, 3, "Tsim Sha Tsui", 205),
+    a("hkg-3", "Dim sum in Sham Shui Po", "Food", 2, 25, "Sham Shui Po", 15),
+    a("hkg-4", "Tai O fishing village day", "Outdoors", 6, 30, "Lantau", 170),
+    a("hkg-5", "Temple Street night market", "Nightlife", 3, 25, "Yau Ma Tei", 340),
+    a("hkg-6", "Big Buddha and cable car", "Culture", 5, 45, "Lantau", 60),
+    a("hkg-7", "Dragon's Back ridge hike", "Outdoors", 4, 5, "Shek O", 135),
+    a("hkg-8", "Mong Kok street shopping", "Shopping", 3, 30, "Mong Kok", 300),
+  ],
+};
+
+export const activityById = (cityId: string, id: string): Activity | undefined => ACTIVITIES[cityId]?.find((x) => x.id === id);
+
+export interface Suggestion {
+  id: string;
+  /** The activity one click adds. */
+  activityId: string;
+  text: string;
+}
+
+/** Quiet nudges for a selected day. Plain templates: nothing here is generated live. */
+export const SUGGESTIONS: Record<string, Suggestion[]> = {
+  tokyo: [
+    { id: "tyo-s1", activityId: "tyo-6", text: "Free evening: izakaya crawl in Shinjuku?" },
+    { id: "tyo-s2", activityId: "tyo-2", text: "Early start: Tsukiji market for breakfast?" },
+    { id: "tyo-s3", activityId: "tyo-4", text: "Quiet afternoon: walk the Meiji Shrine forest?" },
+  ],
+  seoul: [
+    { id: "sel-s1", activityId: "sel-6", text: "Free evening: live music in Hongdae?" },
+    { id: "sel-s2", activityId: "sel-3", text: "Lunch gap: Gwangjang Market is a short walk away." },
+    { id: "sel-s3", activityId: "sel-4", text: "Clear weather: Namsan Tower at sunset?" },
+  ],
+  beijing: [
+    { id: "bjs-s1", activityId: "bjs-4", text: "Free evening: Peking duck near the hutongs?" },
+    { id: "bjs-s2", activityId: "bjs-3", text: "Cool morning: Temple of Heaven park is calm before 9." },
+    { id: "bjs-s3", activityId: "bjs-7", text: "Late night: Houhai lake bars are open until 2?" },
+  ],
+  chongqing: [
+    { id: "ckg-s1", activityId: "ckg-1", text: "Free evening: Hongya Cave lights up after dark." },
+    { id: "ckg-s2", activityId: "ckg-2", text: "Dinner gap: hotpot is the local answer." },
+    { id: "ckg-s3", activityId: "ckg-6", text: "Early start: noodle breakfast crawl?" },
+  ],
+  shenzhen: [
+    { id: "szx-s1", activityId: "szx-3", text: "Free evening: seafood dinner in Shekou?" },
+    { id: "szx-s2", activityId: "szx-4", text: "Cool morning: sunrise hike in Lianhuashan?" },
+    { id: "szx-s3", activityId: "szx-8", text: "Late night: rooftop bars in Nanshan?" },
+  ],
+  "hong-kong": [
+    { id: "hkg-s1", activityId: "hkg-5", text: "Free evening: Temple Street night market nearby?" },
+    { id: "hkg-s2", activityId: "hkg-3", text: "Lunch gap: dim sum in Sham Shui Po?" },
+    { id: "hkg-s3", activityId: "hkg-2", text: "Short on time: the Star Ferry is a 10 minute ride." },
+  ],
+};

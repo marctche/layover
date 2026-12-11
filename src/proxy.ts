@@ -1,12 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { refreshSession } from "@/db/proxy";
 import { pendingInviteCookie } from "@/server/pending-invite";
-import { isPublicPath, joinTokenFromPath, signInRedirect } from "@/server/proxy-rules";
+import { isDemoPath, isPublicPath, joinTokenFromPath, signInRedirect } from "@/server/proxy-rules";
 
 // Refreshes the session cookies on every matched request and sends signed-out visitors away
 // from protected pages. This is an optimistic check only: every page and action still
 // verifies the user on the server, and row-level security backs all data access.
 export async function proxy(request: NextRequest) {
+  // The self-contained demo has no session and touches no database.
+  if (isDemoPath(request.nextUrl.pathname)) return NextResponse.next();
   const { response, signedIn } = await refreshSession(request);
   const { pathname, search } = request.nextUrl;
 
