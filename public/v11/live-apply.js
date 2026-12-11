@@ -45,7 +45,12 @@
   var step = $('.stage__head .stage__step'); if (step) step.textContent = 'Step ' + (idx + 1) + ' of 4';
   var sh = $('.stage__head p'); if (sh && step) { sh.innerHTML = ''; sh.appendChild(step); sh.appendChild(doc.createTextNode(' ' + STEPS[idx])); }
   var bar = $('#stage-bar'); if (bar) bar.setAttribute('aria-label', STEPS[idx] + (idx === 0 ? ', answers in' : ''));
-  if (idx > 0) { text('#stage-note', 'Everyone has rated. ' + (idx === 1 ? 'Rank your favourites next.' : 'The group is comparing routes.')); }
+  if (idx > 0) {
+    var wait = L.waitingOn || [];
+    text('#stage-note', idx === 1
+      ? (wait.length ? 'Waiting on ' + wait.join(', ') + ' to rank their favourites.' : 'Everyone has ranked. ' + T.coordinatorName() + ' can move on to routes.')
+      : 'The group is comparing routes.');
+  }
 
   /* dates and crew copy */
   text('#dates .sec-head__text p', open ? 'Dates are open. ' + T.coordinatorName() + ' sets them.' : T.start + ' to ' + T.end + ', ' + T.year + ', set by ' + T.coordinatorName() + '.');

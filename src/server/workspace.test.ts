@@ -218,6 +218,13 @@ describe("stages and the ranking board", () => {
     expect(await code(advanceTripStage(A, { tripId }))).toBe("conflict");
   });
 
+  it("lets the coordinator move to routes before everyone has ranked, and never a member", async () => {
+    const { A, B, tripId } = await world();
+    await advanceTripStage(A, { tripId });
+    expect(await code(advanceTripStage(B, { tripId }))).toBe("forbidden");
+    expect(await advanceTripStage(A, { tripId })).toEqual({ stage: "compare_routes" });
+  });
+
   it("refuses to open ranking with fewer than two accepted cities", async () => {
     const db = new MemoryDb();
     const a = db.as(db.addUser("Alice"));

@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
-import { buildLiveTrip } from "./live";
+import { buildLiveRank, buildLiveTrip } from "./live";
 import { rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
 
 describe("page rewriting", () => {
@@ -69,5 +71,81 @@ describe("buildLiveTrip", () => {
     const { live } = buildLiveTrip(view, [], "Jin");
     expect(JSON.stringify(live)).not.toContain("275000");
     expect(live.people.find((p) => p.id === "u1")?.band).toBeNull();
+  });
+});
+
+const rankView = (() => {
+  const card = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+    id, name: `${name}, Japan`, countryCode: "JP", status: "accepted", lat: 1, lng: 1, suggestedBy: "u0", suggestedByName: "Maya",
+    mustVisit: false, pinned: false, fixedEvents: [], counts: { love_it: 0, sure: 0, pass: 0 }, responders: [], myZone: null, myRank: null, ...over,
+  });
+  const member = (userId: string, name: string, role: "coordinator" | "member") => ({ userId, name, initials: name[0]!, role, band: "mid" as never });
+  const view = {
+    trip: { id: "t", name: "Trip", startDate: "2027-04-06", endDate: "2027-04-24", status: "planning", groupTargetMinor: null, baseCurrency: "CAD", stage: "rank_cities" },
+    viewerId: "u1", viewerRole: "member", stage: "rank_cities", stageLabel: "Rank cities", departureAirport: "YOW", nights: 18,
+    members: [member("u0", "Maya", "coordinator"), member("u1", "Jin", "member")],
+    myBudget: { ceilingMinor: 275000 },
+    countries: [{ code: "JP", name: "Japan", status: "accepted", suggestedByName: "", cities: [
+      card("d1", "Tokyo", { mustVisit: true, pinned: true, myZone: "love_it" }),
+      card("d2", "Osaka", { myZone: "love_it", myRank: 1 }),
+      card("d3", "Kyoto", { myZone: "love_it", myRank: 0 }),
+      card("d4", "Nara", { myZone: "pass", myRank: 0 }),
+      card("d5", "Sapporo", { myZone: "sure" }),
+      card("d6", "Hakone", { status: "suggested" }),
+    ] }],
+    nextSteps: [], readyForRoutes: false, waitingOn: ["Maya"], notifications: [], pendingRequests: [], fixedEvents: [], dayItems: [], routeLines: [],
+  } as never;
+  return view;
+})();
+
+describe("buildLiveRank", () => {
+  const view = rankView;
+
+  it("builds the viewer's board from real cities, in saved order, with pinned cities apart", () => {
+    const { live } = buildLiveTrip(view, [], "Jin");
+    const rank = buildLiveRank(view, live);
+    const name = (code: string) => live.cities[code]!.name;
+    expect(rank.pinned.map(name)).toEqual(["Tokyo"]);
+    expect(rank.board.love.map(name)).toEqual(["Kyoto", "Osaka"]);
+    expect(rank.board.sure.map(name)).toEqual(["Sapporo"]);
+    expect(rank.board.pass.map(name)).toEqual(["Nara"]);
+    const all = [...rank.board.love, ...rank.board.sure, ...rank.board.pass, ...rank.pinned];
+    expect(all.map(name)).not.toContain("Hakone");
+    expect(rank.open).toBe(true);
+    expect(rank.waitingOn).toEqual(["Maya"]);
+    expect(rank.isCoordinator).toBe(false);
+  });
+
+  it("is closed before ranking opens and carries no budget amount", () => {
+    const early = { ...(view as object), stage: "suggest_and_rate" } as never;
+    const { live } = buildLiveTrip(early, [], "Jin");
+    const rank = buildLiveRank(early, live);
+    expect(rank.open).toBe(false);
+    expect(JSON.stringify(rank)).not.toContain("275000");
+  });
+});
+
+describe("demo mode on the rank page", () => {
+  // Runs the real trip-data.js with and without the server's seam, as the browser would.
+  const load = (live?: unknown) => {
+    const src = readFileSync(join(process.cwd(), "public/v11/shared/trip-data.js"), "utf8");
+    const win: Record<string, unknown> = live === undefined ? {} : { LAYOVER_LIVE: live };
+    new Function("window", src)(win);
+    return win.TRIP as { isLive: boolean; name: string; cities: Record<string, unknown> };
+  };
+
+  it("keeps the demo dataset when the server sends no live trip", () => {
+    const trip = load();
+    expect(trip.isLive).toBe(false);
+    expect(trip.name).toBe("Asia ’27");
+    expect(Object.keys(trip.cities)).toContain("TYO");
+  });
+
+  it("switches to the live trip once the server sends one", () => {
+    const { live } = buildLiveTrip(rankView, [], "Jin");
+    const trip = load({ trip: live });
+    expect(trip.isLive).toBe(true);
+    expect(trip.name).toBe("Trip");
+    expect(Object.values(trip.cities).map((c) => (c as { name: string }).name)).toContain("Osaka");
   });
 });
