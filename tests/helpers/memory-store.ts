@@ -64,7 +64,7 @@ export class MemoryDb {
         status: "planning",
         groupTargetMinor: null,
         baseCurrency: input.baseCurrency,
-        stage: "suggest_and_rate",
+        stage: "rank_cities",
       },
       members: new Map([[userId, { userId, role: "coordinator", displayName: this.names.get(userId) ?? "", homeAirport: null }]]),
       countries: [],

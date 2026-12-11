@@ -11,7 +11,7 @@ export function failure(error: unknown, invalidInput: string): NextResponse {
         : error.code === "unauthenticated"
           ? "Your session has ended. Sign in again."
           : error.code === "forbidden"
-            ? "You are not allowed to do that."
+            ? error.message !== "forbidden" ? error.message : "You are not allowed to do that."
             : error.code === "not_found"
               ? "That trip or item could not be found."
               : error.code === "conflict"

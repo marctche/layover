@@ -78,7 +78,7 @@ function snapshot(over: Partial<EngineSnapshot> = {}): EngineSnapshot {
       status: "planning",
       groupTargetMinor: null,
       baseCurrency: "USD",
-      stage: "suggest_and_rate",
+      stage: "rank_cities",
     },
     constraints: null,
     members: [
@@ -205,10 +205,51 @@ describe("buildEngineInput mapping", () => {
       }),
     );
     expect(input.fixedEvents).toEqual([{ id: eventId, cityId: hk, startDate: "2027-03-05", endDate: "2027-03-07", label: "Sevens" }]);
-    expect(input.preferences).toEqual([
-      { travelerId: alice, cityId: seoul, score: 1 },
-      { travelerId: bob, cityId: tokyo, score: 2 },
-    ]);
+    // Alice is the coordinator: her answer does not reach the engine.
+    expect(input.preferences).toEqual([{ travelerId: bob, cityId: tokyo, score: 2 }]);
+  });
+
+  it("drops the coordinator's answers from boards and scores, and keeps their must-visit flag", () => {
+    const { input } = ok(
+      snapshot({
+        destinations: [
+          { id: seoul, name: "Seoul", suggestedBy: alice, status: "accepted" },
+          { id: tokyo, name: "Tokyo", suggestedBy: alice, status: "accepted" },
+        ],
+        destinationConstraints: [{ destinationId: seoul, minNights: 2, maxNights: null, mustInclude: true, lockPosition: null }],
+        preferences: [
+          { destinationId: seoul, userId: alice, score: 2, zone: "love_it", rankOrder: 0 },
+          { destinationId: tokyo, userId: alice, score: null, zone: "pass", rankOrder: 0 },
+          { destinationId: tokyo, userId: bob, score: null, zone: "love_it", rankOrder: 0 },
+        ],
+      }),
+    );
+    expect(input.preferences).toEqual([]);
+    expect(input.preferenceBoards).toEqual([{ travelerId: bob, loveIt: [tokyo], sure: [], pass: [] }]);
+    expect(input.mustInclude).toEqual([seoul]);
+  });
+
+  it("with no member answers (voting skipped) there are no boards and every city weighs the same", () => {
+    const quotes = [
+      quote({ fromDestinationId: null, toDestinationId: tokyo }),
+      quote({ fromDestinationId: null, toDestinationId: seoul }),
+      quote({ fromDestinationId: tokyo, toDestinationId: null }),
+      quote({ fromDestinationId: seoul, toDestinationId: null }),
+      quote({ fromDestinationId: tokyo, toDestinationId: seoul }),
+      quote({ fromDestinationId: seoul, toDestinationId: tokyo }),
+    ];
+    const none = ok(snapshot({ quotes, preferences: [] })).input;
+    const coordinatorOnly = ok(
+      snapshot({ quotes, preferences: [{ destinationId: seoul, userId: alice, score: null, zone: "love_it", rankOrder: 0 }] }),
+    ).input;
+    expect(none.preferenceBoards).toBeUndefined();
+    expect(none.preferences).toEqual([]);
+    expect(hashEngineInput(coordinatorOnly)).toBe(hashEngineInput(none));
+    const result = generateRouteOptions(none);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.alternatives.length).toBeGreaterThan(0);
+    for (const a of result.alternatives) expect(a.route.metrics.satisfaction).toBe(0);
   });
 
   it("makes travelers from members, all sharing one home", () => {

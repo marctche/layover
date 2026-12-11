@@ -92,8 +92,10 @@ export interface LiveTrip {
   waitingOn: string[];
   /** Optional cities there are to rank. */
   rankableCount: number;
-  /** The viewer has saved their own ranking. */
+  /** The viewer has saved their own ranking (always true for the coordinator, who never ranks). */
   viewerRanked: boolean;
+  /** Codes of the accepted, optional cities the viewer has not placed yet. Empty for the coordinator and outside ranking. */
+  toRank: string[];
 }
 
 export function buildLiveTrip(
@@ -177,11 +179,21 @@ export function buildLiveTrip(
     waitingOn: view.waitingOn,
     rankableCount: view.rankableCount,
     viewerRanked: view.viewerRanked,
+    toRank: view.nextSteps.filter((n) => n.kind === "rank").flatMap((n) => n.cityIds.map((id) => codeById.get(id)!)),
   };
   return { live };
 }
 
 // ---------------------------------------------------------------- Rank
+
+/**
+ * While ranking is open a member reaches Routes only after saving their own ranking. The
+ * coordinator never ranks, so they are never held back (viewerRanked is true for them). Lab has no
+ * such gate: it is open to every member at every stage.
+ */
+export function needsRankFirst(view: Pick<TripWorkspaceView, "stage" | "viewerRanked">): boolean {
+  return view.stage === "rank_cities" && !view.viewerRanked;
+}
 
 export interface LiveRank {
   /** Ranking is open from the Rank stage until approval. */
@@ -190,10 +202,13 @@ export interface LiveRank {
   isCoordinator: boolean;
   /** Must-visit and fixed-event cities, in every route and never ranked. */
   pinned: string[];
-  /** The viewer's saved board as city codes; unranked cities sit in the zone they rated them. */
+  /** The viewer's saved board as city codes. Cities the viewer has not placed are in `unplaced`. */
   board: { love: string[]; sure: string[]; pass: string[] };
+  unplaced: string[];
   /** Members who have not ranked every optional city yet. */
   waitingOn: string[];
+  /** Who ranks and who has finished, for the coordinator's read-only view. */
+  voters: { name: string; ranked: boolean }[];
   readyForRoutes: boolean;
   /** The viewer has saved their own ranking. */
   viewerRanked: boolean;
@@ -205,17 +220,25 @@ export function buildLiveRank(view: TripWorkspaceView, live: LiveTrip): LiveRank
   const codeById = new Map(Object.values(live.cities).map((c) => [c.destId, c.code]));
   const cards = view.countries.flatMap((g) => g.cities).filter((c) => c.status === "accepted");
   const board: LiveRank["board"] = { love: [], sure: [], pass: [] };
+  const unplaced: string[] = [];
   const optional = cards.filter((c) => !c.pinned);
-  // Ranked cities first by saved position, then unranked ones in the order they appear.
+  // Ranked cities first by saved position, then answered-but-unranked ones in the order they appear.
+  // A city the viewer has not answered is unplaced: it waits in the New list until they choose a zone.
   const sorted = [...optional].sort((a, b) => (a.myRank ?? Infinity) - (b.myRank ?? Infinity));
-  for (const c of sorted) board[ZONE_KEY[c.myZone ?? "sure"] ?? "sure"].push(codeById.get(c.id)!);
+  for (const c of sorted) {
+    const zone = c.myZone ? ZONE_KEY[c.myZone] : undefined;
+    if (zone) board[zone].push(codeById.get(c.id)!);
+    else unplaced.push(codeById.get(c.id)!);
+  }
   return {
-    open: view.stage === "rank_cities" || view.stage === "compare_routes",
+    open: view.stage === "rank_cities" && view.viewerRole !== "coordinator",
     stage: view.stage,
     isCoordinator: view.viewerRole === "coordinator",
     pinned: cards.filter((c) => c.pinned).map((c) => codeById.get(c.id)!),
     board,
+    unplaced,
     waitingOn: view.waitingOn,
+    voters: view.voters,
     readyForRoutes: view.readyForRoutes,
     viewerRanked: view.viewerRanked,
   };
@@ -240,7 +263,7 @@ export interface LiveHomeTrip {
   anchor: [number, number] | null;
 }
 
-const STEP: Record<string, number> = { suggest_and_rate: 1, rank_cities: 2, compare_routes: 3, approved: 4 };
+const STEP: Record<string, number> = { suggest_and_rate: 1, rank_cities: 1, compare_routes: 2, approved: 3 };
 
 export function buildLiveHome(cards: AppHomeCard[], displayName: string): { trips: LiveHomeTrip[]; viewerName: string } {
   const trips = cards.map((c): LiveHomeTrip => {
@@ -258,8 +281,8 @@ export function buildLiveHome(cards: AppHomeCard[], displayName: string): { trip
       origin: c.departureAirport ?? "",
       stamps: c.countries.map((x) => x.code),
       members: c.members.map((m, i) => ({ name: m.initials, hue: HUES[i % HUES.length]! })),
-      stage: `Step ${step} of 4: ${c.stageLabel}`,
-      stepCode: `${step} / 4`,
+      stage: `Step ${step} of 3: ${c.stageLabel}`,
+      stepCode: `${step} / 3`,
       action: null,
       countryIds: c.countries.flatMap((x) => (ISO_NUMERIC[x.code] ? [ISO_NUMERIC[x.code]!] : [])),
       anchor: first ? [first.lng, first.lat] : null,

@@ -9,7 +9,7 @@ import { ServiceError } from "./errors";
 import { setOwnBudgetAmount } from "./planning";
 import { applyLabAsk, getLabView, getRoutesView, type LabOutcome, type RouteView } from "./routes-view";
 import type { QuoteRow } from "./store";
-import { advanceTripStage, createTripSetup, saveMyRankingBoard } from "./workspace";
+import { createTripSetup, saveMyRankingBoard } from "./workspace";
 import { getTripWorkspaceView } from "./workspace-views";
 
 const NOW = new Date("2026-12-01T00:00:00Z");
@@ -72,8 +72,7 @@ async function world(opts: { rank?: boolean; prices?: boolean } = {}) {
   const dest = (name: string) => db.data(tripId).destinations.find((d) => d.name.startsWith(name))!.id;
   const [tokyo, osaka, seoul] = [dest("Tokyo"), dest("Osaka"), dest("Seoul")] as [string, string, string];
   if (rank) {
-    await advanceTripStage(A, { tripId });
-    await saveMyRankingBoard(A, { tripId, loveIt: [osaka], sure: [seoul], pass: [] });
+    // Ranking is open from the start and the coordinator (Alice) never ranks.
     await saveMyRankingBoard(B, { tripId, loveIt: [seoul], sure: [osaka], pass: [] });
     await saveMyRankingBoard(C, { tripId, loveIt: [osaka, seoul], sure: [], pass: [] });
   }
@@ -115,15 +114,13 @@ const ready = async (view: ReturnType<typeof getRoutesView>) => {
 };
 
 describe("getRoutesView availability", () => {
-  it("is locked before ranking opens", async () => {
+  it("waits on every member, not the coordinator, before anyone has ranked", async () => {
     const { A, tripId } = await world({ rank: false });
-    expect((await getRoutesView(A, { tripId }, NOW)).availability).toEqual({ state: "locked" });
+    expect((await getRoutesView(A, { tripId }, NOW)).availability).toEqual({ state: "waiting", waitingOn: ["Bob Ng", "Carol Ito"] });
   });
 
   it("waits on members who have not ranked", async () => {
     const { A, B, tripId, osaka, seoul } = await world({ rank: false });
-    await advanceTripStage(A, { tripId });
-    await saveMyRankingBoard(A, { tripId, loveIt: [osaka, seoul], sure: [], pass: [] });
     await saveMyRankingBoard(B, { tripId, loveIt: [seoul], sure: [osaka], pass: [] });
     expect((await getRoutesView(A, { tripId }, NOW)).availability).toEqual({ state: "waiting", waitingOn: ["Carol Ito"] });
   });

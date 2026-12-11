@@ -84,7 +84,8 @@ const toTrip = (r: Row): TripRow => ({
   status: r.status as string,
   groupTargetMinor: (r.group_target_minor as number | null) ?? null,
   baseCurrency: r.base_currency as string,
-  stage: (r.stage as TripStage | undefined) ?? "suggest_and_rate",
+  // Suggesting and ranking are one stage; rows stored before that merge still say suggest_and_rate.
+  stage: !r.stage || r.stage === "suggest_and_rate" ? "rank_cities" : (r.stage as TripStage),
 });
 const TRIP_COLUMNS = "id, name, start_date, end_date, status, group_target_minor, base_currency, stage";
 

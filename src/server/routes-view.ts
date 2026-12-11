@@ -184,14 +184,11 @@ interface Loaded {
 
 type LoadResult = { ok: true; loaded: Loaded } | { ok: false; availability: RoutesAvailability };
 
-const NO_ACCESS: RoutesAvailability = { state: "locked" };
-
 /**
  * Builds the engine input for this viewer. Only the viewer's own ceiling is attached, and only
  * when it is in the trip currency (the engine never converts). Everything else is shared trip data.
  */
 async function loadForViewer(store: Services, tripId: string, viewerId: string, workspace: TripWorkspaceView, now: Date): Promise<LoadResult> {
-  if (workspace.stage === "suggest_and_rate") return { ok: false, availability: NO_ACCESS };
   if (workspace.stage === "rank_cities" && !workspace.readyForRoutes) {
     return { ok: false, availability: { state: "waiting", waitingOn: workspace.waitingOn } };
   }

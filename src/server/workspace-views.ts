@@ -24,8 +24,8 @@ import type {
 const isAccepted = (row: { status?: string }): boolean => row.status !== "suggested";
 
 export const STAGE_LABELS: Record<TripStage, string> = {
-  suggest_and_rate: "Suggest and rate",
-  rank_cities: "Rank cities",
+  suggest_and_rate: "Suggest and rank",
+  rank_cities: "Suggest and rank",
   compare_routes: "Compare routes",
   approved: "Approve plan",
 };
@@ -131,14 +131,14 @@ export interface CountryGroup {
 export interface NextStep {
   countryCode: string;
   countryName: string;
-  kind: "rate" | "rank";
+  kind: "rank";
   cityIds: string[];
   cityNames: string[];
   href: string;
 }
 
 export interface NotificationItem {
-  kind: "rate" | "rank" | "review";
+  kind: "rank" | "review";
   label: string;
   href: string;
 }
@@ -177,6 +177,8 @@ export interface TripWorkspaceView {
   /** Everyone has ranked, so the group could compare routes. The coordinator still decides. */
   readyForRoutes: boolean;
   waitingOn: string[];
+  /** Every member who ranks (not the coordinator) and whether they have finished. */
+  voters: { name: string; ranked: boolean }[];
   /** Optional cities there are to rank (accepted, not pinned). */
   rankableCount: number;
   /** The viewer has saved a full ranking (true when there is nothing to rank). */
@@ -203,8 +205,10 @@ function buildCityCards(
   viewerId: string,
 ): CityCard[] {
   const pinned = pinnedDestinationIds(constraints, events);
+  // The coordinator never ranks, so their stored answers (from before that rule) are not shown or counted.
+  const coordinators = new Set(members.filter((m) => m.role === "coordinator").map((m) => m.userId));
   return destinations.map((d): CityCard => {
-    const answers = preferences.filter((p) => p.destinationId === d.id && p.zone);
+    const answers = preferences.filter((p) => p.destinationId === d.id && p.zone && !coordinators.has(p.userId));
     const counts: Record<AnswerZone, number> = { love_it: 0, sure: 0, pass: 0 };
     const responders: Responder[] = [];
     for (const a of answers) {
@@ -317,23 +321,9 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
   // --- what is waiting on the caller
   const nextSteps: NextStep[] = [];
   const rankHref = `/trips/${tripId}/rank`;
-  const toRate = cities.filter((c) => c.myZone === null);
   const unrankable = (c: CityCard) => c.status === "accepted" && !c.pinned;
-  if (trip.stage === "suggest_and_rate") {
-    for (const g of countryGroups) {
-      const need = g.cities.filter((c) => toRate.includes(c));
-      if (need.length > 0) {
-        nextSteps.push({
-          countryCode: g.code,
-          countryName: g.name,
-          kind: "rate",
-          cityIds: need.map((c) => c.id),
-          cityNames: need.map((c) => c.name),
-          href: `/trips/${tripId}#country-${g.code || "other"}`,
-        });
-      }
-    }
-  } else if (trip.stage === "rank_cities") {
+  // Ranking is the one step for cities: a member's next step is every accepted, optional city they have not placed yet.
+  if (trip.stage === "rank_cities" && viewerRole !== "coordinator") {
     for (const g of countryGroups) {
       const need = g.cities.filter((c) => unrankable(c) && c.myRank === null);
       if (need.length > 0) {
@@ -367,10 +357,8 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
   }
 
   const notifications: NotificationItem[] = [];
-  const ratingCount = nextSteps.filter((s) => s.kind === "rate").reduce((n, s) => n + s.cityIds.length, 0);
-  if (ratingCount > 0) notifications.push({ kind: "rate", label: `${ratingCount} ${ratingCount === 1 ? "city" : "cities"} to rate`, href: `/trips/${tripId}` });
   const rankCount = nextSteps.filter((s) => s.kind === "rank").reduce((n, s) => n + s.cityIds.length, 0);
-  if (rankCount > 0) notifications.push({ kind: "rank", label: "Finish your ranking", href: rankHref });
+  if (rankCount > 0) notifications.push({ kind: "rank", label: `${rankCount} ${rankCount === 1 ? "city" : "cities"} to rank`, href: rankHref });
   if (viewerRole === "coordinator" && pendingRequests.length > 0) {
     notifications.push({
       kind: "review",
@@ -384,7 +372,8 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
   const hasRanked = (userId: string) =>
     rankable.length > 0 &&
     rankable.every((c) => preferences.some((p) => p.userId === userId && p.destinationId === c.id && p.zone && p.rankOrder !== null));
-  const waitingOn = trip.stage === "rank_cities" ? members.filter((m) => !hasRanked(m.userId)).map(displayName) : [];
+  // Nobody waits on the coordinator: only members rank.
+  const waitingOn = trip.stage === "rank_cities" ? members.filter((m) => m.role !== "coordinator" && !hasRanked(m.userId)).map(displayName) : [];
   const readyForRoutes = trip.stage === "rank_cities" && waitingOn.length === 0;
 
   // --- day view: accepted events plus transit from the latest successful saved run
@@ -423,8 +412,9 @@ export async function getTripWorkspaceView(store: Services, raw: unknown): Promi
     nextSteps,
     readyForRoutes,
     waitingOn,
+    voters: members.filter((m) => m.role !== "coordinator").map((m) => ({ name: displayName(m), ranked: hasRanked(m.userId) })),
     rankableCount: rankable.length,
-    viewerRanked: rankable.length === 0 || hasRanked(viewerId),
+    viewerRanked: viewerRole === "coordinator" || rankable.length === 0 || hasRanked(viewerId),
     notifications,
     // Requests are listed for everyone (open collaboration); only the coordinator can act on them.
     pendingRequests,

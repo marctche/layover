@@ -169,7 +169,7 @@ export function buildLiveRoutes(view: RoutesPageView, live: LiveTrip, stillPrici
   const base = { stillPricing, currency: view.chrome.currency };
   switch (a.state) {
     case "locked":
-      return empty("locked", { ...base, message: "Routes open once the coordinator moves the trip on from rating cities." });
+      return empty("locked", { ...base, message: "Routes open once the coordinator moves the trip on from ranking cities." });
     case "waiting":
       return empty("waiting", { ...base, message: a.waitingOn.length ? `Waiting on ${a.waitingOn.join(", ")} to rank their cities.` : "Waiting on everyone to rank their cities." });
     case "setup":

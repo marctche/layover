@@ -177,6 +177,10 @@ function costQuote(row: CityCostRow, memberCount: number, currency: string): { q
 
 export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: string): EngineInputResult {
   const { trip, constraints } = snap;
+  // The coordinator never ranks, so any stored answers of theirs (from before that rule) carry no
+  // weight. Their must-visit flags are destination constraints and still apply.
+  const coordinatorIds = new Set(snap.members.filter((m) => m.role === "coordinator").map((m) => m.userId));
+  const preferences = snap.preferences.filter((p) => !coordinatorIds.has(p.userId));
   const issues = dateIssues(trip, constraints);
   // Suggestions are ratable but not plannable: only accepted cities and events reach the engine.
   const destinations = snap.destinations.filter(isAccepted);
@@ -297,7 +301,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
     fixedEvents: fixedEvents
       .map((e) => ({ id: e.id, cityId: e.destinationId, startDate: e.startDate, endDate: e.endDate, label: e.label }))
       .sort(byKey((e) => e.id)),
-    preferences: snap.preferences
+    preferences: preferences
       .filter((p): p is PreferenceRow & { score: number } => p.score !== null && cities.some((c) => c.id === p.destinationId))
       .map((p) => ({ travelerId: p.userId, cityId: p.destinationId, score: p.score as -2 | -1 | 0 | 1 | 2 }))
       .sort(byKey((p) => JSON.stringify([p.travelerId, p.cityId]))),
@@ -307,7 +311,7 @@ export function buildEngineInput(snap: EngineSnapshot, now: Date, viewerId?: str
   // must-visit flags, so an accepted city can still be dropped but a must-visit one cannot.
   input.accepted = cities.map((c) => c.id);
   const acceptedIds = new Set(input.accepted);
-  const boards = buildBoards(snap.preferences, acceptedIds);
+  const boards = buildBoards(preferences, acceptedIds);
   if (boards.length > 0) input.preferenceBoards = boards;
   const mustVisit = snap.destinationConstraints
     .filter((d) => d.mustInclude && acceptedIds.has(d.destinationId))

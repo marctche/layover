@@ -281,6 +281,8 @@ export const createTripSetupInput = z
     startDate: isoDate,
     endDate: isoDate,
     departureAirport: airport,
+    /** The group already knows where it is going: open at Compare routes with no ranking. */
+    skipVoting: z.boolean().optional(),
     countries: z
       .array(
         z

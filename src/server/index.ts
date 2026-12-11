@@ -17,6 +17,7 @@ export { buildEngineInput, hashEngineInput, ENGINE_VERSION } from "./engine-inpu
 export {
   acceptSuggestion,
   advanceTripStage,
+  reopenVoting,
   createTripSetup,
   dismissSuggestion,
   proposeFixedEvent,
