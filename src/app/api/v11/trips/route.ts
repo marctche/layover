@@ -20,6 +20,7 @@ const body = z
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     departureAirport: z.string().regex(/^[A-Z]{3}$/),
+    skipVoting: z.boolean().optional(),
     countries: z
       .array(
         z.object({
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
       startDate: input.startDate,
       endDate: input.endDate,
       departureAirport: input.departureAirport,
+      skipVoting: input.skipVoting === true,
       countries,
     });
     const { token } = await createInvite(store, { tripId });

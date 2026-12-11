@@ -61,10 +61,10 @@
     var c = TRIP.people.filter(function (p) { return p.coordinator; })[0];
     return c ? c.name : 'The coordinator';
   };
-  /* 0 to 3: suggest and rate, rank, compare routes, approved */
+  /* 0 to 2: suggest and rank, compare routes, approved */
   TRIP.stageIndex = function () {
     var s = TRIP.live && TRIP.live.stage;
-    return s === 'rank_cities' ? 1 : s === 'compare_routes' ? 2 : s === 'approved' ? 3 : 0;
+    return s === 'compare_routes' ? 1 : s === 'approved' ? 2 : 0;
   };
 
   TRIP.ANSWERS = [
@@ -107,7 +107,7 @@
     TRIP.order.forEach(function (id) { done += TRIP.rated(TRIP.cities[id]).length; });
     return { done: done, all: TRIP.order.length * ALL.length };
   };
-  /* what the viewer has not rated yet */
+  /* what the viewer has not placed yet (live: the server's list of rankable cities) */
   TRIP.toRate = function () { return TRIP.order.filter(function (id) { return !TRIP.cities[id].answers[TRIP.viewer]; }); };
 
   /* Live seam: the server sets window.LAYOVER_LIVE. Where it carries a field, that field replaces the demo
@@ -117,8 +117,19 @@
     var L = LIVE.trip;
     ['name', 'start', 'end', 'year', 'nights', 'startISO', 'endISO', 'origin', 'viewer', 'people', 'countries',
       'cities', 'order', 'notifications', 'otherTrips'].forEach(function (k) { if (L[k] !== undefined) TRIP[k] = L[k]; });
-    ALL = TRIP.people.map(function (p) { return p.id; });
+    /* Only members rank: the coordinator is not waited on and their answers are not counted. */
+    ALL = TRIP.people.filter(function (p) { return !p.coordinator; }).map(function (p) { return p.id; });
     TRIP.live = L;
+    if (L.toRank) TRIP.toRate = function () { return L.toRank.slice(); };
+    /* Pinned cities (must-visit, fixed event) are never ranked, so they are not part of "answers in". */
+    if (typeof L.rankableCount === 'number') {
+      TRIP.totals = function () {
+        var done = 0;
+        TRIP.order.forEach(function (id) { done += TRIP.rated(TRIP.cities[id]).length; });
+        var all = L.rankableCount * ALL.length;
+        return { done: Math.min(done, all), all: all };
+      };
+    }
   } else if (LIVE.tripName) {
     /* Pages that still run on demo data (rank, routes, lab) keep the real trip name in the header. */
     TRIP.name = LIVE.tripName;

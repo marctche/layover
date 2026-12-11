@@ -99,7 +99,8 @@
   }
   function personTip(p) {
     var r = role(p), n = T.progress(p.id);
-    return p.name + (r ? ', ' + r.toLowerCase() : '') + ', rated ' + n + ' of ' + T.order.length;
+    if (T.isLive && p.coordinator) return p.name + ', coordinator, does not rank';
+    return p.name + (r ? ', ' + r.toLowerCase() : '') + ', ranked ' + n + ' of ' + (T.isLive ? T.live.rankableCount : T.order.length);
   }
   function badge(c) {
     if (c.state === 'must') return '<span class="badge badge--outline">' + icon('star') + 'Must-visit</span>';
@@ -140,8 +141,18 @@
         (withPrefix ? '<span class="you__k">You:</span>' : '<span class="sr">Your answer: </span>') +
         T.answerLabel(mine) + '</span>';
     }
-    return '<a class="btn btn--accent btn--sm" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + c.name + '</span></a>';
+    return rankButton(c, '');
   }
+  /* Live: a city still to be placed opens the Rank page. Cities that cannot be ranked (suggested, pinned) and the
+     coordinator, who never ranks, get no button. Demo: the old rating toast. */
+  function rankButton(c, extra) {
+    if (T.isLive) {
+      if (T.live.toRank.indexOf(c.code) < 0) return '';
+      return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="' + rankHref() + '" data-rank-go="1">Rank<span class="sr"> ' + c.name + '</span></a>';
+    }
+    return '<a class="btn btn--accent btn--sm' + (extra || '') + '" href="#rate" data-rate="' + c.code + '">Rate<span class="sr"> ' + c.name + '</span></a>';
+  }
+  function rankHref() { return (window.LAYOVER_URLS && window.LAYOVER_URLS.rank) || 'rank.html'; }
 
   /* ---------- hero: crew, next step, meters ---------- */
   $('#crew-mini').innerHTML = T.people.map(function (p) {
@@ -198,9 +209,11 @@
           '<div class="postcard__top"><p class="postcard__for">Your next step</p>' +
           (stacked ? '<button type="button" class="postcard__deck-btn" data-deck-next="1" aria-label="Next country postcard (' + g.country + ', ' + (i + 1) + ' of ' + K + ')"><span>' + g.country + '</span><span>' + (i + 1) + '/' + K + '</span></button>' : '') +
           '</div>' +
-          '<h2 id="' + hid + '">' + n + ' new ' + (n === 1 ? 'city' : 'cities') + ' to rate</h2>' +
+          '<h2 id="' + hid + '">' + n + ' ' + (T.isLive ? '' : 'new ') + (n === 1 ? 'city' : 'cities') + ' to ' + (T.isLive ? 'rank' : 'rate') + '</h2>' +
           '<ul class="postcard__list">' + rows.join('') + '</ul>' +
-          '<a class="btn btn--primary" href="#rate" ' + (T.isLive ? 'data-rate="' + g.items[0].code + '"' : 'data-demo="rating ' + g.country + ' cities"') + '>Rate ' + (n === 1 ? g.items[0].name : 'cities') + icon('arrow') + '</a>' +
+          (T.isLive
+            ? '<a class="btn btn--primary" href="' + rankHref() + '" data-rank-go="1">Rank ' + (n === 1 ? g.items[0].name : 'cities') + icon('arrow') + '</a>'
+            : '<a class="btn btn--primary" href="#rate" data-demo="rating ' + g.country + ' cities">Rate ' + (n === 1 ? g.items[0].name : 'cities') + icon('arrow') + '</a>') +
         '</div>' +
         '<div class="postcard__addr" aria-hidden="true">' +
           '<span class="stamp">' + stampSVG(g.cc) + '</span>' +
@@ -243,17 +256,17 @@
 
   /* stage: four segments, the current one filled by the share of answers in */
   (function () {
-    var t = T.totals(), pct = (t.all ? Math.round(t.done / t.all * 100) : 0), names = ['Suggest and rate', 'Rank favourites', 'Compare routes', T.coordinatorName() + ' approves'], now = T.stageIndex();
+    var t = T.totals(), pct = (t.all ? Math.round(t.done / t.all * 100) : 0), names = ['Suggest and rank', 'Compare routes', T.coordinatorName() + ' approves'], now = T.stageIndex();
     $('#stage-bar').innerHTML = names.map(function (n, i) {
       return '<span class="stage__seg' + (i === now ? ' is-now' : '') + '" aria-hidden="true">' + (i < now ? '<i style="width:100%"></i>' : i === now && now === 0 ? '<i style="width:' + pct + '%"></i>' : '') + '</span>';
     }).join('');
     $('#stage-bar').setAttribute('role', 'progressbar');
-    $('#stage-bar').setAttribute('aria-label', 'Suggest and rate, answers in');
+    $('#stage-bar').setAttribute('aria-label', 'Suggest and rank, answers in');
     $('#stage-bar').setAttribute('aria-valuemin', '0');
     $('#stage-bar').setAttribute('aria-valuemax', String(t.all));
     $('#stage-bar').setAttribute('aria-valuenow', String(t.done));
     $('#stage-bar').setAttribute('aria-valuetext', t.done + ' of ' + t.all + ' answers in');
-    $('#stage-note').innerHTML = '<b>' + t.done + '</b> of ' + t.all + ' answers in. Routes unlock when everyone has rated.';
+    $('#stage-note').innerHTML = '<b>' + t.done + '</b> of ' + t.all + ' answers in. Routes unlock when everyone has ranked.';
   })();
   (function () { var t = T.totals(); $('#step1-count').textContent = t.done + ' of ' + t.all + ' answers in'; })();
 
@@ -292,7 +305,7 @@
       '<div class="pc__body">' +
       '<span class="pc__status' + (sug ? ' acc' : '') + '">' + T.stateLabel(c) + '</span>' +
       '<span class="pc__meta"><span>' + o.country + '</span><span class="code">' + c.code + '</span></span>' +
-      '<div class="pc__act">' + (mine ? you(c, true) : '<a class="btn btn--accent btn--sm pc__rate" href="#rate" data-rate="' + o.id + '">Rate<span class="sr"> ' + c.name + '</span></a>') + '</div>' +
+      '<div class="pc__act">' + (mine ? you(c, true) : rankButton(c, ' pc__rate')) + '</div>' +
       '<div class="pc__ans">' + answers(c) + '<span class="pc__more" aria-hidden="true">Details' + icon('arrow') + '</span></div>' +
       '</div></li>';
   }).join('');
@@ -520,7 +533,7 @@
       return '<li class="crew__row">' + avatar(p.id) +
         '<div class="crew__who"><p class="crew__name">' + esc(p.name) + bdg + '</p>' +
         '<p class="crew__meta">Flies out of <span class="code">' + esc(p.home) + '</span></p></div>' +
-        '<div class="crew__right"><b>' + T.progress(p.id) + '</b>/' + T.order.length + ' rated</div></li>';
+        (T.isLive && p.coordinator ? '' : '<div class="crew__right"><b>' + T.progress(p.id) + '</b>/' + (T.isLive ? T.live.rankableCount : T.order.length) + ' ' + (T.isLive ? 'ranked' : 'rated') + '</div>') + '</li>';
     }).join('');
   }
 
@@ -761,17 +774,24 @@
   function openCityPage(id) {
     var c = T.city(id);
     Float.close(false);
+    if (T.isLive) { goRank(); return; }
     toast('Not in this mockup: ' + c.name + ' city page (who suggested it, group answers, nights in routes, travel time, and cost to keep it)', 'info');
   }
 
   /* Rate buttons (both in List view and on unrated Postcards) stop propagation so postcard click never hijacks them */
   doc.addEventListener('click', function (e) {
+    var rankGo = e.target.closest('[data-rank-go]');
+    if (rankGo) {
+      e.preventDefault();
+      e.stopPropagation();
+      goRank();
+      return;
+    }
     var rateBtn = e.target.closest('[data-rate]');
     if (rateBtn) {
       e.preventDefault();
       e.stopPropagation();
       var rc = T.city(rateBtn.getAttribute('data-rate'));
-      if (T.isLive) { openRateMenu(rateBtn, rc); return; }
       Float.close(false);
       toast('Not in this mockup: rating ' + rc.name + ' (Love it, Sure, or Pass)', 'info');
       return;
@@ -796,7 +816,7 @@
     toast('Not in this mockup: ' + a.getAttribute('data-demo'), 'info');
   });
 
-  /* ---------- live writes: rate a city, suggest a city (menus reuse the .menu look) ---------- */
+  /* ---------- live writes: suggest a city (menus reuse the .menu look) ---------- */
   function postJson(url, body) {
     return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.'); return j; }); });
@@ -806,24 +826,6 @@
     if (!el) { el = doc.createElement('div'); el.className = 'menu'; el.id = id; el.setAttribute('role', 'menu'); el.hidden = true; doc.body.appendChild(el); }
     el.setAttribute('aria-label', label);
     return el;
-  }
-  var RATE_ICON = { love: 'star', sure: 'check', pass: 'plus' };
-  function openRateMenu(trigger, c) {
-    var el = floatMenu('rate-menu', 'Rate ' + c.name), mine = c.answers[T.viewer];
-    el.innerHTML = '<div class="menu__label" role="presentation"><span class="menu__strong">' + esc(c.name) + '</span><span>Your answer</span></div>' +
-      T.ANSWERS.map(function (a) {
-        return '<button type="button" class="menu__item" role="menuitem" tabindex="-1" data-ans="' + a.id + '">' + icon(RATE_ICON[a.id]) + a.label + (mine === a.id ? icon('check', 'menu__check') : '') + '</button>';
-      }).join('');
-    el.onclick = function (e) {
-      var b = e.target.closest('[data-ans]');
-      if (!b) return;
-      var zone = { love: 'love_it', sure: 'sure', pass: 'pass' }[b.getAttribute('data-ans')];
-      Array.prototype.forEach.call(el.querySelectorAll('button'), function (x) { x.disabled = true; });
-      postJson('/api/v11/trips/' + T.live.tripId + '/answer', { destinationId: c.destId, zone: zone })
-        .then(function () { location.reload(); })
-        .catch(function (err) { Array.prototype.forEach.call(el.querySelectorAll('button'), function (x) { x.disabled = false; }); Float.close(true); toast(err.message, 'info'); });
-    };
-    Float.open(trigger, el, { align: 'start' });
   }
   function openSuggestMenu(trigger) {
     var el = floatMenu('suggest-menu', 'Suggest a city'), timer = 0;
@@ -1080,6 +1082,22 @@
       if (then) setTimeout(then, 220);
     };
   }
+  /* Trip page to Rank: the current view sweeps out the same way as Overview to Cities, then the Rank page sweeps in
+     (rank.js reads the flag and plays the matching sweep-in). */
+  function goRank() {
+    var href = rankHref(), cur = currentView() === 'cities' ? citiesView : overviewSec;
+    if (sweeping) return;
+    if (reduce || !cur.animate) { location.href = href; return; }
+    sweeping = true;
+    Tip.hide(); Float.close(false); hideDay(true);
+    try { sessionStorage.setItem('layover-sweep-in', '1'); } catch (_) {}
+    var out = cur.animate([
+      { transform: 'translate3d(0, 0, 0)', opacity: 1 },
+      { transform: 'translate3d(-18vw, 0, 0)', opacity: 0 }
+    ], { duration: 280, easing: 'cubic-bezier(0.5, 0, 0.75, 0)', fill: 'forwards' });
+    out.onfinish = function () { location.href = href; };
+  }
+  addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
   var howLink = $('.stage__link');
   if (howLink) {
     howLink.addEventListener('click', function (e) {
@@ -1146,7 +1164,7 @@
   var rowMenu = $('#row-menu'), clist = $('#clist');
   function rowItems(id) {
     var c = T.city(id), mine = c.answers[T.viewer];
-    var list = [['arrow', 'Open ' + c.name + ' page', 'open'], ['map', 'Show on map', 'map'], ['pencil', mine ? 'Change your answer' : 'Rate ' + c.name, 'rate']];
+    var list = [['arrow', 'Open ' + c.name + ' page', 'open'], ['map', 'Show on map', 'map'], ['pencil', T.isLive ? 'Rank cities' : (mine ? 'Change your answer' : 'Rate ' + c.name), 'rate']];
     if (c.state === 'fixed') list.push(['calendar', 'See the fixed date', 'date']);
     list.push(['link', 'Copy link', 'copy']);
     return list.map(function (it) {
@@ -1179,7 +1197,7 @@
     if (act === 'open') { Float.close(true); openCityPage(id); }
     else if (act === 'map') { Float.close(false); showOnMap(id); }
     else if (act === 'rate') {
-      if (T.isLive) { var rt = it.closest('.menu') && clist.querySelector('[data-row="' + id + '"]'); Float.close(false); if (rt) openRateMenu(rt, c); }
+      if (T.isLive) { Float.close(false); goRank(); }
       else { Float.close(true); toast('Not in this mockup: rating ' + c.name + ' (Love it, Sure, or Pass)', 'info'); }
     }
     else if (act === 'date') {

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { createRequestServices, getRoutesView } from "@/server";
+import { needsRankFirst } from "@/ui/v11/live";
 import { buildLiveRoutes } from "@/ui/v11/live-routes";
 import { stillPricingNames } from "@/ui/v11/still-pricing";
 import { loadTripPage } from "@/ui/v11/trip-page";
@@ -10,10 +11,10 @@ import { renderPage, urlsFor } from "@/ui/v11/page";
 export async function GET(_request: Request, ctx: RouteContext<"/trips/[id]/routes">) {
   const { id } = await ctx.params;
   const { view, live } = await loadTripPage(id, `/trips/${encodeURIComponent(id)}/routes`);
-  // While ranking is open, a member reaches Routes only after saving their own ranking. The coordinator
-  // may look ahead: they decide when the group moves on.
-  if (view.stage === "rank_cities" && view.viewerRole !== "coordinator" && !view.viewerRanked) redirect(`/trips/${encodeURIComponent(id)}/rank`);
+  // While ranking is open, a member reaches Routes only after saving their own ranking (viewerRanked is always
+  // true for the coordinator, who never ranks and decides when the group moves on).
+  if (needsRankFirst(view)) redirect(`/trips/${encodeURIComponent(id)}/rank`);
   const { store } = await createRequestServices();
   const routes = buildLiveRoutes(await getRoutesView(store, { tripId: id }), live, await stillPricingNames(id));
-  return renderPage("routes", { urls: urlsFor(id), live: { trip: live, routes }, title: live.name });
+  return renderPage("routes", { urls: urlsFor(id), live: { trip: live, routes }, title: live.name, allFlags: true });
 }

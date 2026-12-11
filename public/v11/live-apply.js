@@ -9,7 +9,7 @@
   function text(sel, v) { var n = $(sel); if (n) n.textContent = v; }
 
   var open = !T.startISO;
-  var STEPS = ['Suggest and rate', 'Rank favourites', 'Compare routes', T.coordinatorName() + ' approves'];
+  var STEPS = ['Suggest and rank', 'Compare routes', T.coordinatorName() + ' approves'];
   var idx = T.stageIndex();
 
   /* header */
@@ -57,14 +57,16 @@
   var mm = $('#me-menu .menu__label span:last-child'); if (mm) mm.textContent = (me && me.coordinator ? 'Coordinator of ' : 'Member of ') + T.name;
 
   /* stage */
-  var step = $('.stage__head .stage__step'); if (step) step.textContent = 'Step ' + (idx + 1) + ' of 4';
+  var step = $('.stage__head .stage__step'); if (step) step.textContent = 'Step ' + (idx + 1) + ' of 3';
   var sh = $('.stage__head p'); if (sh && step) { sh.innerHTML = ''; sh.appendChild(step); sh.appendChild(doc.createTextNode(' ' + STEPS[idx])); }
   var bar = $('#stage-bar'); if (bar) bar.setAttribute('aria-label', STEPS[idx] + (idx === 0 ? ', answers in' : ''));
-  if (idx > 0) {
-    var wait = L.waitingOn || [];
-    text('#stage-note', idx === 1
-      ? (wait.length ? 'Waiting on ' + wait.join(', ') + ' to rank their favourites.' : 'Everyone has ranked. ' + T.coordinatorName() + ' can move on to routes.')
-      : 'The group is comparing routes.');
+  var wait = L.waitingOn || [];
+  if (idx === 0) {
+    text('#stage-note', !L.rankableCount ? 'Nothing to rank yet. Suggest cities.'
+      : wait.length ? 'Waiting on ' + wait.join(', ') + ' to rank their cities.'
+      : 'Everyone has ranked. ' + (L.viewerRole === 'coordinator' ? 'Move on to routes when you are ready.' : T.coordinatorName() + ' can move on to routes.'));
+  } else {
+    text('#stage-note', idx === 1 ? 'The group is comparing routes.' : 'The plan is approved.');
   }
 
   /* dates and crew copy */
@@ -78,11 +80,11 @@
   /* how it works */
   text('#how .sec-head__text p', T.coordinatorName() + ' makes the final call.');
   var steps = doc.querySelectorAll('#steps .step');
-  if (steps.length === 4) {
-    var h4 = steps[3].querySelector('h3'); if (h4) h4.textContent = STEPS[3];
-    var c3 = steps[2].querySelector('.step__copy');
+  if (steps.length === 3) {
+    var h4 = steps[2].querySelector('h3'); if (h4) h4.textContent = STEPS[2];
+    var c3 = steps[1].querySelector('.step__copy');
     if (c3) c3.textContent = 'Routes that fit the dates' + (L.fixedEvents.length ? ' and the fixed events' : '') + ', with cost and travel time.';
-    var c4 = steps[3].querySelector('.step__copy'); if (c4) c4.textContent = 'Everyone votes. ' + T.coordinatorName() + ' approves one route.';
+    var c4 = steps[2].querySelector('.step__copy'); if (c4) c4.textContent = 'Everyone votes. ' + T.coordinatorName() + ' approves one route.';
     Array.prototype.forEach.call(steps, function (li, i) {
       li.classList.toggle('is-current', i === idx);
       li.classList.toggle('is-locked', i > idx);
@@ -94,49 +96,47 @@
   }
 
 
-  /* next step: follows the stage. Suggest and rate keeps trip.js's rating postcard and adds the way on. */
+  /* next step: follows the stage. While ranking, a member with cities to place keeps trip.js's "N cities to rank" card. */
   (function () {
     var stack = $('#next-stack'), U = g.LAYOVER_URLS || {};
     if (!stack) return;
     var stage = L.stage, coord = L.viewerRole === 'coordinator';
     var esc = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
-    function card(title, lines, link, label) {
+    function card(title, lines, link, label, go) {
       stack.classList.remove('is-stacked');
       stack.innerHTML = '<article class="postcard" data-pos="0" aria-labelledby="next-h"><div class="postcard__msg">' +
         '<div class="postcard__top"><p class="postcard__for">Your next step</p></div>' +
         '<h2 id="next-h">' + esc(title) + '</h2>' +
         (lines.length ? '<ul class="postcard__list">' + lines.map(function (l) { return '<li><span>' + esc(l) + '</span></li>'; }).join('') + '</ul>' : '') +
-        (link ? '<a class="btn btn--primary" id="next-go" href="' + esc(link) + '">' + esc(label) + '</a>' : '') +
+        (link ? '<a class="btn btn--primary" id="next-go" href="' + esc(link) + '"' + (go ? ' data-rank-go="1"' : '') + '>' + esc(label) + '</a>' : '') +
         '</div></article>';
     }
     if (stage === 'rank_cities') {
+      var still = wait.length ? ['Still ranking: ' + wait.join(', ')] : ['Everyone has ranked.'];
       if (!L.rankableCount) card('Nothing to rank yet', [], '', '');
-      else if (L.viewerRanked) card('Waiting for others', (L.waitingOn || []).length ? ['Still ranking: ' + L.waitingOn.join(', ')] : ['Everyone has ranked.'], U.rank, 'Review your ranking');
-      else card('Rank your favourites', [], U.rank, 'Rank cities');
+      else if (coord) card('The group is ranking', still, U.rank, 'See who has ranked', true);
+      else if (L.toRank.length) { /* trip.js already shows the cities to rank */ }
+      else card('You have ranked', still, U.rank, 'Review your ranking', true);
     } else if (stage === 'compare_routes') {
       card('Compare routes', [], U.routes, 'Go to routes');
-    } else if (stage === 'approved') {
-      card('Trip approved', [], U.routes, 'See the route');
-    } else if (stage === 'suggest_and_rate') {
-      var box = doc.createElement('div');
-      box.id = 'start-ranking';
-      stack.parentNode.insertBefore(box, stack.nextSibling);
       if (coord) {
-        var b = doc.createElement('button'); b.type = 'button'; b.className = 'btn btn--outline'; b.textContent = 'Start ranking';
+        var box = doc.createElement('div');
+        box.id = 'voting-box';
+        stack.parentNode.insertBefore(box, stack.nextSibling);
+        var b = doc.createElement('button'); b.type = 'button'; b.className = 'btn btn--outline'; b.textContent = 'Turn voting back on';
         var msg = doc.createElement('span'); msg.setAttribute('role', 'status');
         b.addEventListener('click', function () {
-          var left = T.order.filter(function (id) { return T.isSuggested(T.city(id)); }).length;
-          if (!g.confirm(left ? left + (left === 1 ? ' suggestion is' : ' suggestions are') + ' still open. Start ranking anyway?' : 'Start ranking? Everyone ranks their favourite cities next.')) return;
-          b.disabled = true; msg.textContent = 'Starting';
-          fetch('/api/v11/trips/' + encodeURIComponent(L.tripId) + '/advance', { method: 'POST', credentials: 'same-origin' })
-            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Could not start ranking.'); }); })
-            .then(function () { g.location.href = U.rank; })
-            .catch(function (e) { b.disabled = false; msg.textContent = e.message || 'Could not start ranking.'; });
+          if (!g.confirm('Turn voting back on? Members rank the cities again, and routes wait until they have.')) return;
+          b.disabled = true; msg.textContent = 'Turning voting on';
+          fetch('/api/v11/trips/' + encodeURIComponent(L.tripId) + '/voting', { method: 'POST', credentials: 'same-origin' })
+            .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || 'Could not turn voting back on.'); }); })
+            .then(function () { g.location.reload(); })
+            .catch(function (e) { b.disabled = false; msg.textContent = e.message || 'Could not turn voting back on.'; });
         });
         box.appendChild(b); box.appendChild(msg);
-      } else {
-        box.textContent = 'Ranking has not started. ' + T.coordinatorName() + ' starts it.';
       }
+    } else if (stage === 'approved') {
+      card('Trip approved', [], U.routes, 'See the route');
     }
   })();
 

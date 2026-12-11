@@ -363,7 +363,7 @@
     var T = g.TRIP;
     var sub = $('.routes-head__sub');
     if (sub && T.startISO) sub.innerHTML = '<time datetime="' + T.startISO + '">' + LChrome.esc(T.start) + '</time> to <time datetime="' + T.endISO + '">' + LChrome.esc(T.end + ', ' + T.year) + '</time>';
-    var step = $('.stage__step'); if (step) step.textContent = 'Step 3 of 4';
+    var step = $('.stage__step'); if (step) step.textContent = 'Step 2 of 3';
     var copy = $('.tradeoff__copy');
     var tr = $('.tradeoff');
     var ready = LR.state === 'ready';

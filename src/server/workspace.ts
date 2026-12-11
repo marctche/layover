@@ -148,11 +148,10 @@ export async function createTripSetup(store: Services, raw: unknown): Promise<{ 
       });
     }
   }
+  // Ranking is open from the start (the stored default 'suggest_and_rate' reads as rank_cities).
+  // A group that already knows where it is going skips voting and opens at Compare routes.
+  if (input.skipVoting) await store.setTripStage(tripId, "compare_routes");
   return { tripId };
-}
-
-async function acceptedCityCount(store: Services, tripId: string): Promise<number> {
-  return (await store.listDestinations(tripId)).filter(isAccepted).length;
 }
 
 function assertCapRoom(count: number): void {
@@ -323,15 +322,10 @@ export async function proposeFixedEvent(store: Services, raw: unknown): Promise<
   });
 }
 
-const NEXT_STAGE: Partial<Record<TripStage, TripStage>> = {
-  suggest_and_rate: "rank_cities",
-  rank_cities: "compare_routes",
-};
-
 /**
- * Coordinator moves the trip from Suggest and rate to Rank cities (needs at least two accepted
- * cities) and from Rank cities to Compare routes (any time: the group can be waiting on one
- * member, and the coordinator makes the call). Stages never move backward.
+ * Coordinator moves the trip from ranking to Compare routes (any time: the group can be waiting
+ * on one member, and the coordinator makes the call). Suggest and rank is one stage; a stored
+ * `suggest_and_rate` is read as `rank_cities` by the store, so there is no empty rating stage.
  */
 export async function advanceTripStage(store: Services, raw: unknown): Promise<{ stage: TripStage }> {
   const { tripId } = parseInput(advanceTripStageInput, raw);
@@ -339,13 +333,24 @@ export async function advanceTripStage(store: Services, raw: unknown): Promise<{
   await requireCoordinator(store, tripId, userId);
   const trip = await store.getTrip(tripId);
   if (!trip) throw new ServiceError("not_found");
-  const next = NEXT_STAGE[trip.stage];
-  if (!next) throw new ServiceError("conflict", "This trip cannot move forward from here.");
-  if (next === "rank_cities" && (await acceptedCityCount(store, tripId)) < 2) {
-    throw new ServiceError("conflict", "Accept at least two cities before the group ranks them.");
-  }
-  await store.setTripStage(tripId, next);
-  return { stage: next };
+  if (trip.stage !== "rank_cities") throw new ServiceError("conflict", "This trip cannot move forward from here.");
+  await store.setTripStage(tripId, "compare_routes");
+  return { stage: "compare_routes" };
+}
+
+/**
+ * Coordinator turns voting back on for a trip that skipped it or has moved on to Compare routes.
+ * The one backward move; an approved plan stays approved.
+ */
+export async function reopenVoting(store: Services, raw: unknown): Promise<{ stage: TripStage }> {
+  const { tripId } = parseInput(advanceTripStageInput, raw);
+  const userId = await requireUser(store);
+  await requireCoordinator(store, tripId, userId);
+  const trip = await store.getTrip(tripId);
+  if (!trip) throw new ServiceError("not_found");
+  if (trip.stage !== "compare_routes") throw new ServiceError("conflict", "Voting can only be turned back on while the group compares routes.");
+  await store.setTripStage(tripId, "rank_cities");
+  return { stage: "rank_cities" };
 }
 
 /**
@@ -355,11 +360,11 @@ export async function advanceTripStage(store: Services, raw: unknown): Promise<{
 export async function saveMyRankingBoard(store: Services, raw: unknown): Promise<void> {
   const input = parseInput(saveMyRankingInput, raw);
   const userId = await requireUser(store);
-  await requireMember(store, input.tripId, userId);
+  const role = await requireMember(store, input.tripId, userId);
+  if (role === "coordinator") throw new ServiceError("forbidden", "The coordinator does not rank. Members rank the cities.");
   const trip = await store.getTrip(input.tripId);
   if (!trip) throw new ServiceError("not_found");
-  if (trip.stage === "suggest_and_rate") throw new ServiceError("conflict", "Ranking opens once the coordinator moves the group to Rank cities.");
-  if (trip.stage === "approved") throw new ServiceError("conflict", "The plan is approved.");
+  if (trip.stage !== "rank_cities") throw new ServiceError("conflict", "Ranking is closed. The coordinator can turn voting back on.");
 
   const [dests, constraints, events] = await Promise.all([
     store.listDestinations(input.tripId),

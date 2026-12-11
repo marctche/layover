@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ServiceError } from "@/server";
 import { resolveCatalogId } from "./catalog";
-import { buildLiveRank, buildLiveTrip } from "./live";
+import { buildLiveRank, buildLiveTrip, needsRankFirst } from "./live";
 import { rewriteAssets, rewriteLinks, scriptJson, urlsFor } from "./page";
 
 describe("page rewriting", () => {
@@ -45,8 +45,8 @@ describe("resolveCatalogId", () => {
 describe("buildLiveTrip", () => {
   const member = (userId: string, name: string, role: "coordinator" | "member") => ({ userId, name, initials: name[0]!, role, band: "mid" as never });
   const view = {
-    trip: { id: "t", name: "Trip", startDate: "2027-04-06", endDate: "2027-04-24", status: "planning", groupTargetMinor: null, baseCurrency: "CAD", stage: "suggest_and_rate" },
-    viewerId: "u1", viewerRole: "member", stage: "suggest_and_rate", stageLabel: "Suggest and rate", departureAirport: "YOW", nights: 18,
+    trip: { id: "t", name: "Trip", startDate: "2027-04-06", endDate: "2027-04-24", status: "planning", groupTargetMinor: null, baseCurrency: "CAD", stage: "rank_cities" },
+    viewerId: "u1", viewerRole: "member", stage: "rank_cities", stageLabel: "Suggest and rank", departureAirport: "YOW", nights: 18,
     members: [member("u0", "Maya", "coordinator"), member("u1", "Jin", "member")],
     myBudget: { tripId: "t", band: "mid", ceilingMinor: 275000, currency: "CAD", flexibilityMinor: null },
     countries: [{ code: "JP", name: "Japan", status: "accepted", suggestedByName: "", cities: [{
@@ -92,6 +92,7 @@ const rankView = (() => {
       card("d4", "Nara", { myZone: "pass", myRank: 0 }),
       card("d5", "Sapporo", { myZone: "sure" }),
       card("d6", "Hakone", { status: "suggested" }),
+      card("d7", "Uji"),
     ] }],
     nextSteps: [], readyForRoutes: false, waitingOn: ["Maya"], notifications: [], pendingRequests: [], fixedEvents: [], dayItems: [], routeLines: [],
   } as never;
@@ -109,6 +110,8 @@ describe("buildLiveRank", () => {
     expect(rank.board.love.map(name)).toEqual(["Kyoto", "Osaka"]);
     expect(rank.board.sure.map(name)).toEqual(["Sapporo"]);
     expect(rank.board.pass.map(name)).toEqual(["Nara"]);
+    // A city the viewer never answered is unplaced, not silently filed under Sure.
+    expect(rank.unplaced.map(name)).toEqual(["Uji"]);
     const all = [...rank.board.love, ...rank.board.sure, ...rank.board.pass, ...rank.pinned];
     expect(all.map(name)).not.toContain("Hakone");
     expect(rank.open).toBe(true);
@@ -116,8 +119,17 @@ describe("buildLiveRank", () => {
     expect(rank.isCoordinator).toBe(false);
   });
 
-  it("is closed before ranking opens and carries no budget amount", () => {
-    const early = { ...(view as object), stage: "suggest_and_rate" } as never;
+  it("is read-only for the coordinator, who never ranks", () => {
+    const asCoordinator = { ...(view as object), viewerRole: "coordinator", viewerId: "u0", voters: [{ name: "Jin", ranked: false }] } as never;
+    const { live } = buildLiveTrip(asCoordinator, [], "Maya");
+    const rank = buildLiveRank(asCoordinator, live);
+    expect(rank.open).toBe(false);
+    expect(rank.isCoordinator).toBe(true);
+    expect(rank.voters).toEqual([{ name: "Jin", ranked: false }]);
+  });
+
+  it("is closed when voting is off and carries no budget amount", () => {
+    const early = { ...(view as object), stage: "compare_routes" } as never;
     const { live } = buildLiveTrip(early, [], "Jin");
     const rank = buildLiveRank(early, live);
     expect(rank.open).toBe(false);
@@ -147,5 +159,21 @@ describe("demo mode on the rank page", () => {
     expect(trip.isLive).toBe(true);
     expect(trip.name).toBe("Trip");
     expect(Object.values(trip.cities).map((c) => (c as { name: string }).name)).toContain("Osaka");
+  });
+});
+
+describe("page gating", () => {
+  it("holds a member who has not ranked back from Routes, but never the coordinator or a ranked member", () => {
+    expect(needsRankFirst({ stage: "rank_cities", viewerRanked: false })).toBe(true);
+    expect(needsRankFirst({ stage: "rank_cities", viewerRanked: true })).toBe(false);
+    expect(needsRankFirst({ stage: "compare_routes", viewerRanked: false })).toBe(false);
+  });
+
+  it("leaves Lab open at every stage: its handler has no rank redirect", () => {
+    const lab = readFileSync(join(process.cwd(), "src/app/trips/[id]/lab/route.ts"), "utf8");
+    expect(lab).not.toContain("redirect(");
+    expect(lab).not.toContain("viewerRanked");
+    const routes = readFileSync(join(process.cwd(), "src/app/trips/[id]/routes/route.ts"), "utf8");
+    expect(routes).toContain("needsRankFirst(view)");
   });
 });

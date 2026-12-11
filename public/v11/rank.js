@@ -17,7 +17,8 @@
   var INITIAL_BOARD = {
     love: ['SEL', 'PEK'],
     sure: ['CKG'],
-    pass: ['SZX']
+    pass: ['SZX'],
+    new: []
   };
 
   var PINNED = ['HKG', 'TYO'];
@@ -25,7 +26,7 @@
   /* Live trip: the server's board, pinned cities and stage replace the demo values. */
   var LR = T.isLive && g.LAYOVER_LIVE && g.LAYOVER_LIVE.rank;
   if (LR) {
-    INITIAL_BOARD = { love: LR.board.love.slice(), sure: LR.board.sure.slice(), pass: LR.board.pass.slice() };
+    INITIAL_BOARD = { love: LR.board.love.slice(), sure: LR.board.sure.slice(), pass: LR.board.pass.slice(), new: (LR.unplaced || []).slice() };
     PINNED = LR.pinned.slice();
   }
   var SAVED = null;
@@ -36,7 +37,7 @@
   var dropPos = null; // { zoneId, index }
 
   function cloneBoard(b) {
-    return { love: b.love.slice(), sure: b.sure.slice(), pass: b.pass.slice() };
+    return { love: b.love.slice(), sure: b.sure.slice(), pass: b.pass.slice(), new: (b.new || []).slice() };
   }
 
   function zoneMeta(id) {
@@ -44,7 +45,10 @@
     return ZONES[0];
   }
 
+  /* 'new' is the list of cities the member has not placed yet; it is not a zone and nothing can be dropped back into it */
   function findCity(code) {
+    var ni = state.new.indexOf(code);
+    if (ni >= 0) return { zoneIdx: -1, zoneId: 'new', index: ni };
     for (var i = 0; i < ZONES.length; i++) {
       var zid = ZONES[i].id;
       var idx = state[zid].indexOf(code);
@@ -64,7 +68,12 @@
     var el = $('#rank-status');
     if (!el) return;
     var total = state.love.length + state.sure.length + state.pass.length;
-    el.textContent = total + (total === 1 ? ' optional city ranked' : ' optional cities ranked') + (dirty ? ', unsaved changes' : '');
+    var fresh = state.new.length;
+    el.textContent = fresh
+      ? fresh + (fresh === 1 ? ' new city to place' : ' new cities to place') + ', then save'
+      : total + (total === 1 ? ' optional city ranked' : ' optional cities ranked') + (dirty ? ', unsaved changes' : '');
+    var saveBtn = $('#save-btn');
+    if (saveBtn && LR) saveBtn.disabled = !LR.open || fresh > 0;
   }
 
   function renderPinned() {
@@ -100,7 +109,27 @@
   function renderZones(focusTarget) {
     var host = $('#zones');
     if (!host) return;
-    host.innerHTML = ZONES.map(function (z, zIdx) {
+    var newHTML = !state.new.length ? '' : '<section class="zone zone--new" data-zone="new" aria-labelledby="zone-h-new">' +
+      '<div class="zone__head"><div class="zone__title-group">' +
+        '<span class="zone__tone zone__tone--new" aria-hidden="true"></span>' +
+        '<h3 class="zone__title" id="zone-h-new">New</h3>' +
+        '<span class="zone__desc">Place each city in a zone</span></div>' +
+        '<span class="zone__count code">' + (state.new.length === 1 ? '1 city' : state.new.length + ' cities') + '</span></div>' +
+      '<ul class="zone__list" role="list" aria-label="New cities" data-zone-list="new">' +
+      state.new.map(function (code) {
+        var city = T.city(code), country = T.countryOf(code);
+        return '<li class="rank-card rank-card--new" role="listitem" draggable="true" data-city="' + C.esc(code) + '" data-zone="new">' +
+          '<span class="rank-card__grip" aria-hidden="true">' + C.icon('grip') + '</span>' +
+          '<span class="rank-card__pos code">New</span>' +
+          C.stamp(city.cc, 'stamp--sm') +
+          '<div class="rank-card__body"><div class="rank-card__title"><span class="rank-card__name">' + C.esc(city.name) + '</span>' +
+            '<span class="code">' + C.esc(city.code) + '</span></div>' +
+            '<span class="rank-card__sub">' + C.esc(country ? country.name : '') + '</span></div>' +
+          '<div class="rank-card__actions">' + ZONES.map(function (z) {
+            return '<button class="rank-card__place" type="button" data-place="' + z.id + '" data-city="' + C.esc(code) + '" aria-label="Put ' + C.esc(city.name) + ' in ' + C.esc(z.label) + '">' + C.esc(z.label) + '</button>';
+          }).join('') + '</div></li>';
+      }).join('') + '</ul></section>';
+    host.innerHTML = newHTML + ZONES.map(function (z, zIdx) {
       var list = state[z.id];
       var countLabel = list.length === 1 ? '1 city' : list.length + ' cities';
       var itemsHTML = list.length ? list.map(function (code, idx) {
@@ -225,6 +254,8 @@
     if (!host) return;
 
     host.addEventListener('click', function (e) {
+      var place = e.target.closest('.rank-card__place');
+      if (place) { moveCityTo(place.getAttribute('data-city'), place.getAttribute('data-place'), state[place.getAttribute('data-place')].length); return; }
       var btn = e.target.closest('.rank-card__move');
       if (!btn || btn.disabled) return;
       moveCityStep(btn.getAttribute('data-city'), btn.getAttribute('data-move'));
@@ -245,7 +276,7 @@
     host.addEventListener('dragover', function (e) {
       if (!dragCity) return;
       var zone = e.target.closest('.zone');
-      if (!zone) return;
+      if (!zone || zone.getAttribute('data-zone') === 'new') { dropPos = null; return; }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
 
@@ -351,17 +382,32 @@
     var tag = $('#demo-tag'); if (tag && tag.parentNode) tag.remove();
     var foot = $('.foot__demo'); if (foot) foot.remove();
     var step = $('.rank-head__title-row .badge');
-    if (step) step.textContent = 'Step ' + (T.stageIndex() + 1) + ' of 4';
+    if (step) step.textContent = 'Step ' + (T.stageIndex() + 1) + ' of 3';
     var copy = $('.rank-head__copy');
     var wait = LR.waitingOn;
-    if (copy) {
-      copy.textContent = !LR.open ? T.coordinatorName() + ' opens ranking once the cities are in.'
+    var save = $('#save-btn'), reset = $('#reset-btn');
+    if (LR.isCoordinator) {
+      /* The coordinator never ranks: the page shows who has, read-only. */
+      var h1 = $('.rank-head h1'); if (h1) h1.textContent = 'Group ranking';
+      if (copy) copy.textContent = !LR.voters.length ? 'No members have joined yet.'
+        : wait.length ? 'Members rank the cities. Waiting on ' + wait.join(', ') + '.' : 'Everyone has ranked.';
+      var pinned = $('.pinned'); if (pinned) pinned.hidden = true;
+      var bh = $('#board-h'); if (bh) bh.textContent = 'Who has ranked';
+      var zones = $('#zones');
+      if (zones) zones.innerHTML = '<ul class="pinned__list" role="list">' + LR.voters.map(function (v) {
+        return '<li class="pinned__item"><div class="pinned__info"><span class="pinned__name">' + C.esc(v.name) + '</span></div>' +
+          '<span class="badge ' + (v.ranked ? 'badge--secondary' : 'badge--outline') + '">' + (v.ranked ? 'Ranked' : 'Waiting') + '</span></li>';
+      }).join('') + '</ul>';
+      var st = $('#rank-status'); if (st) { st.hidden = true; st.style.display = 'none'; }
+      if (save) { save.hidden = true; save.style.display = 'none'; }
+      if (reset) { reset.hidden = true; reset.style.display = 'none'; }
+    } else {
+      if (copy) copy.textContent = LR.stage === 'compare_routes' ? 'Voting is closed. ' + T.coordinatorName() + ' can turn it back on.'
         : wait.length ? 'Put the cities you want most at the top. Waiting on ' + wait.join(', ') + '.'
         : 'Everyone has ranked.';
+      if (save) save.disabled = !LR.open;
+      if (reset) reset.disabled = !LR.open;
     }
-    var save = $('#save-btn'), reset = $('#reset-btn');
-    if (save) save.disabled = !LR.open;
-    if (reset) reset.disabled = !LR.open;
     var go = $('.rank-actions__btns a.btn');
     if (!go) return;
     if (LR.isCoordinator && LR.stage === 'rank_cities') {
@@ -372,19 +418,36 @@
         if (msg && !g.confirm(msg)) return;
         post('advance').then(function () { g.location.href = href; }).catch(function (err) { C.toast(err.message, 'info'); });
       });
-    } else if (LR.stage === 'suggest_and_rate') {
-      go.hidden = true; go.style.display = 'none';
+    } else if (LR.isCoordinator) {
+      /* already past ranking: a plain link to routes */
     } else if (LR.stage === 'rank_cities' && !LR.viewerRanked) {
       /* A member moves on to routes only after saving their own ranking. */
       go.hidden = true; go.style.display = 'none';
       goGate = go;
+    } else if (LR.stage === 'rank_cities') {
+      /* ranked, but routes wait for the others or the coordinator */
     }
+  }
+
+  /* Coming from the trip page: the same sweep-in that Overview to Cities uses there (trip.js plays the sweep-out). */
+  function sweepIn() {
+    var flag = false;
+    try { flag = sessionStorage.getItem('layover-sweep-in') === '1'; sessionStorage.removeItem('layover-sweep-in'); } catch (_) {}
+    if (!flag || (g.matchMedia && g.matchMedia('(prefers-reduced-motion: reduce)').matches)) return;
+    var host = $('main#main'), foot = $('footer.page');
+    if (!host || !host.animate) return;
+    var frames = [
+      { transform: 'translate3d(22vw, 0, 0)', opacity: 0 },
+      { transform: 'translate3d(0, 0, 0)', opacity: 1 }
+    ], timing = { duration: 620, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' };
+    host.animate(frames, timing);
+    if (foot && foot.animate) foot.animate(frames, timing);
   }
 
   renderPinned();
   renderZones();
   bindBoardEvents();
   bindFooterActions();
-  if (LR) { applyLive(); updateStatus(); }
+  if (LR) { applyLive(); updateStatus(); sweepIn(); }
   C.initChrome();
 })(window);

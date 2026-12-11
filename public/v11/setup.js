@@ -667,6 +667,7 @@
       baseCurrency: $('#trip-currency').value,
       startDate: iso(S.dates.start), endDate: iso(S.dates.end),
       departureAirport: S.airport,
+      skipVoting: !!($('#skip-voting') && $('#skip-voting').checked),
       countries: S.countries.map(function (code) {
         return { code: code, cities: S.cities.filter(function (c) { return c.country === code; }).map(function (c) {
           return { name: c.name, mustVisit: !!c.must, events: c.events.map(function (e) { return { label: e.label, date: iso(new Date(e.start)) }; }) };
