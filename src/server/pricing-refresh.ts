@@ -5,6 +5,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { requireCoordinator, requireMember, requireUser } from "./access";
 import { ServiceError } from "./errors";
+import { limitNote, parseRunGaps } from "./pricing-gaps";
 import { PRICING_STALE_MS } from "./pricing-progress";
 import type { PricingRunRow, PricingStore, RunReason } from "./pricing-store";
 import { parseInput, tripScopedInput } from "./schemas";
@@ -129,12 +130,15 @@ export async function authorizeManualRefresh(store: ManualStore, raw: unknown, n
 export async function latestRunStatus(
   store: Store & Pick<PricingStore, "latestPricingRun">,
   rawTripId: string,
-): Promise<{ run: { id: string; status: PricingRunRow["status"] } | null }> {
+): Promise<{ run: { id: string; status: PricingRunRow["status"]; limit?: string } | null }> {
   const { tripId } = parseInput(tripScopedInput, { tripId: rawTripId });
   const userId = await requireUser(store);
   await requireMember(store, tripId, userId);
   const run = await store.latestPricingRun(tripId);
-  return { run: run ? { id: run.id, status: run.status } : null };
+  if (!run) return { run: null };
+  // A cap that left a failed run with nothing is told apart from a provider failure.
+  const limit = run.status === "failed" ? limitNote(parseRunGaps(run)?.capReached ?? null) : null;
+  return { run: { id: run.id, status: run.status, ...(limit ? { limit } : {}) } };
 }
 
 export interface RefreshPanel {

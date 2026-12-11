@@ -129,6 +129,8 @@ function anthropicClient(apiKey: string): SpendClient {
   return {
     messages: {
       async create(params, opts) {
+        // No key: nothing is sent. Reported as a refused key, which the service does not count.
+        if (!apiKey) throw Object.assign(new Error("ANTHROPIC_API_KEY is not set"), { status: 401 });
         const res = await fetch("https://api.anthropic.com/v1/messages", {
           method: "POST",
           headers: { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },

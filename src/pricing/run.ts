@@ -5,7 +5,7 @@ import type { LatLng } from "@/domain/planner/geo";
 import type { PlannedSearch, PlannerInput } from "@/domain/planner/types";
 import { PROVIDER_CONCURRENCY, runBounded } from "./concurrency";
 import type { SearchCache } from "./serpapi/cache";
-import { ADULTS, CURRENCY, SerpApiError, buildSearchParams } from "./serpapi/client";
+import { ADULTS, CURRENCY, SerpApiError, SerpApiUnbilledError, buildSearchParams } from "./serpapi/client";
 import type { SearchParams } from "./serpapi/client";
 import { requestFromPlan, reviewPrices, toPricedFare, toPricedLeg, verifySearchResponse } from "./serpapi";
 import type { MissingReason, Priced, VerifiedOption, VerifiedSearch } from "./serpapi";
@@ -141,6 +141,8 @@ export async function runPlan(plan: PlannedSearch[], deps: RunDeps): Promise<Run
       try {
         entry = await deps.search(params);
       } catch (err) {
+        // Never reached the provider, or refused for auth: not billed, so it does not use up the limit.
+        if (err instanceof SerpApiUnbilledError) result.paidCalls--;
         const detail = err instanceof SerpApiError ? err.message : "unexpected error during search";
         return { ok: false, reason: "provider_error", detail, cached: false };
       }

@@ -75,6 +75,8 @@ export interface RunProgress {
   flights: { priced: number; missing: number; notRun: number };
   notRun: { id: string; kind: string; reason: string }[];
   missing: { id: string; kind: string; reason: string; detail: string }[];
+  /** Which cap left parts unrun: the global daily one, or this trip's own. Absent when nothing was left unrun. */
+  capReached?: "daily" | "trip";
   [key: string]: unknown;
 }
 
