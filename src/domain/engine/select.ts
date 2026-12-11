@@ -113,9 +113,28 @@ function moreBalanced(input: TripInput, routes: readonly RoutePlan[], mostWanted
 }
 
 /**
+ * True when at least one traveler has a non-pinned preference that moves satisfaction: a board
+ * with a placed city or a nonzero legacy score. Without one, satisfaction ties across every route
+ * and "Most wanted" would mean nothing.
+ */
+function hasWantedSignal(input: TripInput): boolean {
+  const pinned = new Set<string>([...(input.mustInclude ?? []), ...input.fixedEvents.map((e) => e.cityId)]);
+  const travelerIds = new Set(input.travelers.map((t) => t.id));
+  for (const p of input.preferences) {
+    if (travelerIds.has(p.travelerId) && !pinned.has(p.cityId) && p.score !== 0) return true;
+  }
+  for (const board of input.preferenceBoards ?? []) {
+    if (!travelerIds.has(board.travelerId)) continue;
+    if ([...board.loveIt, ...board.sure, ...board.pass].some((id) => !pinned.has(id))) return true;
+  }
+  return false;
+}
+
+/**
  * Chooses the routes to show. Priority when slots are scarce: Most Wanted, the within-budget
  * anchor, More Balanced, Cheapest, Least Travel, then farthest-apart Pareto fillers. A route that
- * wins several labels takes one slot. Under three travelers every budget-dependent choice is off.
+ * wins several labels takes one slot. With no preferences anywhere, Most Wanted is neither labelled nor
+ * given a slot. Under three travelers every budget-dependent choice is off.
  */
 export function selectAlternatives(
   input: TripInput,
@@ -134,11 +153,12 @@ export function selectAlternatives(
       ? bestFor("cheapest", routes.filter((r) => overCount(r) === 0), true)
       : null;
 
+  const wanted = hasWantedSignal(input);
   const chosen: RoutePlan[] = [];
   const take = (r: RoutePlan | null) => {
     if (r && chosen.length < max && !chosen.some((c) => c.id === r.id)) chosen.push(r);
   };
-  take(mostWanted);
+  if (wanted) take(mostWanted);
   take(anchor);
   take(balanced);
   take(cheapest);
@@ -156,7 +176,7 @@ export function selectAlternatives(
 
   const alternatives = chosen.map((route): RouteAlternative => {
     const labels = new Set<AlternativeLabel>();
-    if (route.id === mostWanted.id) labels.add("most_wanted");
+    if (wanted && route.id === mostWanted.id) labels.add("most_wanted");
     if (anchor && route.id === anchor.id) labels.add("within_budget");
     if (balanced && route.id === balanced.id) labels.add("more_balanced");
     if (cheapest && route.id === cheapest.id) labels.add("cheapest");

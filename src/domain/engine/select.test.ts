@@ -17,6 +17,9 @@ const input = (n = 1): TripInput => ({
   preferences: [],
 });
 const pickAlternatives = (routes: RoutePlan[], max: number) => selectAlternatives(input(), routes, max).alternatives;
+// One traveler has ranked a city, so satisfaction means something and Most wanted is shown.
+const ranked = (): TripInput => ({ ...input(), preferenceBoards: [{ travelerId: "T0", loveIt: ["C"], sure: [], pass: [] }] });
+const pickRanked = (routes: RoutePlan[], max: number) => selectAlternatives(ranked(), routes, max).alternatives;
 
 function plan(id: string, dollars: number, minutes: number, satisfaction: number): RoutePlan {
   const cityIds = id.split(">");
@@ -64,14 +67,14 @@ describe("paretoFront", () => {
 
 describe("selectAlternatives (objective labels)", () => {
   it("labels cheapest, most_wanted and least_travel as different routes", () => {
-    const picks = pickAlternatives([plan("A>B", 1000, 600, 5), plan("A>C", 2000, 700, 20), plan("B>C", 1500, 100, 8)], 3);
+    const picks = pickRanked([plan("A>B", 1000, 600, 5), plan("A>C", 2000, 700, 20), plan("B>C", 1500, 100, 8)], 3);
     const byLabel = Object.fromEntries(picks.flatMap((p) => p.labels.map((l) => [l, p.route.id])));
     expect(byLabel).toEqual({ cheapest: "A>B", most_wanted: "A>C", least_travel: "B>C" });
   });
 
   it("dedupes when one route wins every label and fills with other Pareto routes", () => {
     const best = plan("A>B", 100, 10, 50);
-    expect(pickAlternatives([best, plan("A>C", 200, 20, 10)], 3)).toEqual([
+    expect(pickRanked([best, plan("A>C", 200, 20, 10)], 3)).toEqual([
       { route: best, labels: ["most_wanted", "cheapest", "least_travel"] },
     ]);
   });
@@ -91,7 +94,31 @@ describe("selectAlternatives (objective labels)", () => {
 
   it("honours maxAlternatives", () => {
     const front = [plan("A>B", 1000, 600, 5), plan("A>C", 2000, 700, 20), plan("B>C", 1500, 100, 8)];
-    expect(pickAlternatives(front, 2)).toHaveLength(2);
-    expect(pickAlternatives(front, 1).map((p) => p.route.id)).toEqual(["A>C"]);
+    expect(pickRanked(front, 2)).toHaveLength(2);
+    expect(pickRanked(front, 1).map((p) => p.route.id)).toEqual(["A>C"]);
+  });
+
+  it("shows no most_wanted label and reserves no slot when nobody has ranked", () => {
+    const front = [plan("A>B", 1000, 600, 5), plan("A>C", 2000, 700, 5), plan("B>C", 1500, 100, 5)];
+    const picks = pickAlternatives(front, 3);
+    expect(picks.flatMap((p) => p.labels)).not.toContain("most_wanted");
+    expect(picks.map((p) => p.route.id).sort()).toEqual(["A>B", "B>C"]);
+    expect(pickAlternatives(front, 1).map((p) => p.route.id)).toEqual(["A>B"]);
+  });
+
+  it("ignores a ranking that only covers pinned cities, and a zero legacy score", () => {
+    const front = [plan("A>B", 1000, 600, 5), plan("B>C", 1500, 100, 5)];
+    const pinned: TripInput = { ...ranked(), mustInclude: ["C"] };
+    const zero: TripInput = { ...input(), preferences: [{ travelerId: "T0", cityId: "C", score: 0 }] };
+    for (const i of [pinned, zero]) {
+      expect(selectAlternatives(i, front, 3).alternatives.flatMap((p) => p.labels)).not.toContain("most_wanted");
+    }
+  });
+
+  it("brings most_wanted back once one member has ranked", () => {
+    const front = [plan("A>B", 1000, 600, 5), plan("B>C", 1500, 100, 9)];
+    expect(pickRanked(front, 3).flatMap((p) => p.labels)).toContain("most_wanted");
+    const legacy: TripInput = { ...input(), preferences: [{ travelerId: "T0", cityId: "C", score: 2 }] };
+    expect(selectAlternatives(legacy, front, 3).alternatives.flatMap((p) => p.labels)).toContain("most_wanted");
   });
 });
