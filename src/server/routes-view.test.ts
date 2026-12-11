@@ -90,6 +90,17 @@ async function world(opts: { rank?: boolean; prices?: boolean } = {}) {
       quotes.push(quote({ fromDestinationId: b, toDestinationId: a, durationMinutes: minutes, amountMinor: minor }));
     }
   }
+  // Placeholder zero costs (still the "not-entered" provider) keep these tests about routes, not prices.
+  // Real stored costs are covered by engine-input.test.ts; #35 wires the pricing service in.
+  for (const id of [tokyo, osaka, seoul]) {
+    for (const category of ["lodging", "daily_spend"] as const) {
+      db.data(tripId).cityCosts.push({
+        id: randomUUID(), destinationId: id, category, lowMinor: 0, midMinor: 0, highMinor: 0, currency: "USD",
+        source: "synthetic", provider: "not-entered", scope: "shared", pricedCheckIn: null, pricedCheckOut: null,
+        fxRate: null, fxDate: null, fetchedAt: "2026-11-28T00:00:00Z", expiresAt: null, createdBy: null,
+      });
+    }
+  }
   return { db, tripId, A, B, C, E: db.as(eve), alice, bob, carol, tokyo, osaka, seoul };
 }
 
