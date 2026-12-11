@@ -125,6 +125,14 @@
   }
   TRIP.isLive = !!LIVE.trip;
 
+  /* Price alerts for the bell: one entry per refresh, newest first, ahead of the workspace notes. On pages
+     that still run on demo data the demo notes give way to the viewer's real alerts. */
+  var ALERTS = g.LAYOVER_ALERTS;
+  if (ALERTS) {
+    var mine = ALERTS.map(function (a) { return { who: TRIP.viewer, city: '', text: a.text, when: a.when, unread: a.unread, priceIds: a.ids }; });
+    TRIP.notifications = mine.concat(LIVE.trip ? TRIP.notifications : []);
+  }
+
   /* Page links: the server gives real routes in window.LAYOVER_URLS; the mockup file names are the fallback. */
   g.LURL = function (k, fallback) { return (g.LAYOVER_URLS && g.LAYOVER_URLS[k]) || fallback; };
 

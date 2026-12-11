@@ -279,10 +279,10 @@ describe("trip list", () => {
 
 describe("proxy rules", () => {
   it("lets signed-out visitors reach only the public pages", () => {
-    for (const path of ["/", "/sign-in", "/auth/callback", "/auth/continue", "/join/" + token, "/invite-invalid", "/api/flags/JP"]) {
+    for (const path of ["/", "/sign-in", "/auth/callback", "/auth/continue", "/join/" + token, "/invite-invalid", "/api/flags/JP", "/api/cron/pricing"]) {
       expect(isPublicPath(path), path).toBe(true);
     }
-    for (const path of ["/trips", "/trips/abc", "/welcome", "/join", "/sign-in/x", "/auth/other", "/api/cities", "/api/flags"]) {
+    for (const path of ["/trips", "/trips/abc", "/welcome", "/join", "/sign-in/x", "/auth/other", "/api/cities", "/api/flags", "/api/cron", "/api/cron-x/pricing", "/api/v11/trips/x/refresh"]) {
       expect(isPublicPath(path), path).toBe(false);
     }
   });

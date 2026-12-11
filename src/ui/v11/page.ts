@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { loadPageExtras } from "./page-extras";
 
 // The v11 mockup files are the pages. This module serves one template as text/html: it points
 // relative asset URLs at /v11/, points the mockup's inter-page links at the real routes, and
@@ -85,9 +86,15 @@ export async function renderPage(name: PageName, opts: RenderOptions): Promise<R
   if (opts.allFlags) html = html.replace('src="vendor/flags-lite.js"', 'src="../pr-b-v2/flags-data.js"');
   html = rewriteLinks(rewriteAssets(html), opts.urls);
   if (opts.title) html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${opts.title.replace(/[<>&]/g, "")}, Layover</title>`);
-  const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};</script>\n`;
+  // Trip pages also carry the viewer's price alerts (the bell) and the refresh panel.
+  const tripId = /^\/trips\/([^/#?]+)$/.exec(opts.urls.trip)?.[1];
+  const extras = tripId && name !== "pricing" && name !== "setup" ? await loadPageExtras(decodeURIComponent(tripId)) : null;
+  const more = extras ? `window.LAYOVER_ALERTS=${scriptJson(extras.alerts)};window.LAYOVER_PRICING=${scriptJson(extras.panel)};` : "";
+  const seam = `<script>window.LAYOVER_URLS=${scriptJson(opts.urls)};window.LAYOVER_LIVE=${scriptJson(opts.live)};${more}</script>\n`;
   const at = html.search(/<script src=/);
   html = at < 0 ? html.replace("</body>", `${seam}</body>`) : html.slice(0, at) + seam + html.slice(at);
+  // The bell and the refresh panel load last, after the page's own scripts have wired their parts.
+  if (extras) html = html.replace("</body>", `<script src="/v11/price-alerts.js"></script>\n</body>`);
   return new Response(html, {
     headers: { "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store" },
   });

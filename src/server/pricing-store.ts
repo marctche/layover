@@ -257,6 +257,10 @@ export interface PricingStore {
   /** Secret key only. Searches recorded by runs created at or after `since`, for the daily cap. */
   searchesUsedSince(since: Date): Promise<number>;
   latestPricingRun(tripId: string): Promise<PricingRunRow | null>;
+  /** The newest run with this reason, for the manual refresh limit. */
+  latestRunWithReason(tripId: string, reason: RunReason): Promise<PricingRunRow | null>;
+  /** When prices last landed (a succeeded or partial run finished), per trip. Trips never priced are absent. */
+  lastPricedByTrip(tripIds: string[]): Promise<Map<string, string>>;
 
   getDailySpend(cityKey: string, year: number): Promise<DailySpendRow | null>;
   putDailySpend(row: NewDailySpend): Promise<void>;
@@ -425,6 +429,36 @@ export function createPricingStore(db: SupabaseClient): PricingStore {
           .maybeSingle(),
       );
       return row ? toRun(row) : null;
+    },
+
+    async latestRunWithReason(tripId, reason) {
+      const row = optional(
+        await db
+          .from("pricing_runs")
+          .select(RUN_COLUMNS)
+          .eq("trip_id", tripId)
+          .eq("reason", reason)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      );
+      return row ? toRun(row) : null;
+    },
+
+    async lastPricedByTrip(tripIds) {
+      const out = new Map<string, string>();
+      if (tripIds.length === 0) return out;
+      const rows = mustList(
+        await db
+          .from("pricing_runs")
+          .select("trip_id, finished_at")
+          .in("trip_id", tripIds)
+          .in("status", ["succeeded", "partial"])
+          .not("finished_at", "is", null)
+          .order("finished_at", { ascending: false }),
+      );
+      for (const r of rows) if (!out.has(r.trip_id as string)) out.set(r.trip_id as string, r.finished_at as string);
+      return out;
     },
 
     async getDailySpend(cityKey, year) {

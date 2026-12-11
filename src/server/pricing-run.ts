@@ -14,6 +14,7 @@ import { priceTrip } from "@/pricing/service/service";
 import type { Caps, PricingDeps, PricingOutcome, PricingTrip, StayDates } from "@/pricing/service/types";
 import { searchOnce } from "@/pricing/serpapi/client";
 import { buildEngineInput, HOME_ID } from "./engine-input";
+import { withPriceAlerts } from "./price-alerts";
 import { createPricingStore, type CityCostRow, type RunReason } from "./pricing-store";
 import { loadEngineSnapshot } from "./scenarios";
 import { createSupabaseStore } from "./supabase-store";
@@ -154,5 +155,10 @@ export async function runTripPricing(input: { tripId: string; reason: RunReason;
     caps: capsFromEnv(process.env),
     now,
   };
-  return priceTrip(deps, input);
+  // Alerts compare what each member sees before and after this run; they never affect the run.
+  return withPriceAlerts(
+    { loadSnapshot: () => loadEngineSnapshot(loader, input.tripId), insert: (rows) => pricing.insertPriceNotifications(rows), now, log: (m) => console.error(m) },
+    input.tripId,
+    () => priceTrip(deps, input),
+  );
 }
